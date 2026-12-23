@@ -1,0 +1,55 @@
+# Hardware-validated LoopOnlyDescWide profiles for the top 9 un-replaced GPU shaders (~10.5 ms/f combined on GTX 1660 SUPER).
+# Only these 9 shaders recompile (~1s); the remaining ~19,000 cached shaders stay untouched.
+fdd56d97a806bcca=loop_only_desc_wide
+915ed81ea580a276=loop_only_desc_wide
+fb93cb23cbe58dc0=loop_only_desc_wide
+19acd330dacc8f32=loop_only_desc_wide
+43fba4644854c38e=loop_only_desc_wide
+d4f7cbbbf181e452=loop_only_desc_wide
+bc6ca78d5425c179=loop_only_desc_wide
+60aa3af524b8e3d4=loop_only_desc_wide
+8bbcbda6008eaa37=loop_only_desc_wide
+44fdeb707f882b7d=LoopOnlyDescWide
+573d1857e903fab5=LoopOnlyDescWide
+7d85c9cab3c80721=LoopOnlyDescWide
+48e74d16cbfa45e3=LoopOnlyDescWide
+9c6637ef8c1f1d96=LoopOnlyDescWide
+f76c1c2ddac0aaad=LoopOnlyDescWide
+b36c288fccc767b0=LoopOnlyDescWide
+6318f669e4f17d65=LoopOnlyDescWide
+398971d1222d8f95=LoopOnlyDescWide
+5e197ce95da2d6ad=LoopOnlyDescWide
+5cf00dc39042edaf=LoopOnlyDescWide
+3a79195f06d3ed85=LoopOnlyDescWide
+5b6eed17c131f881=LoopOnlyDescWide
+b9bc79bfd0277e66=LoopOnlyDescWide
+b6df66af105d8b2d=LoopOnlyDescWide
+9f017d9011377efa=LoopOnlyDescWide
+# Top un-replaced heavy shaders from live GTX 1660 SUPER LARP_CARD_TIMES profile (~4.59 ms/f combined).
+11f05e25425baf60=LoopOnlyDescWide
+f1eff11f31566a6e=LoopOnlyDescWide
+3711fdad456538a1=LoopOnlyDescWide
+a6e15c9b7799fbf5=LoopOnlyDescWide
+6539386abadf88c7=LoopOnlyDescWide
+7bdefdfde461f6e3=LoopOnlyDescWide
+1cd9bc634417a981=LoopOnlyDescWide
+94d281151ca58b4f=LoopOnlyDescWide
+# Top un-replaced outdoor/driving shaders from live GTX 1660 SUPER LARP_CARD_TIMES profile (~9.30 ms/f combined).
+2af15279e972b948=LoopOnlyDescWide
+192417d57619528e=LoopOnlyDescWide
+89d08e561897d4e5=LoopOnlyDescWide
+d4bc666022520dfd=LoopOnlyDescWide
+b22a16a178976e1b=LoopOnlyDescWide
+17af15c4015cb4b6=LoopOnlyDescWide
+ab5455fc6abb804f=LoopOnlyDescWide
+7de0f9db96ddd295=LoopOnlyDescWide
+b0e293b1b8fa5a77=LoopOnlyDescWide
+3084ebdc38f9b9ec=LoopOnlyDescWide
+# Remaining top un-replaced heavy shaders from live GTX 1660 SUPER profile (~9.5 ms/f combined).
+f987c56098b9faff=LoopOnlyDescWide
+1d4d2029c33ad76f=LoopOnlyDescWide
+55679a0547649d0b=LoopOnlyDescWide
+b37565055f2f7d3b=LoopOnlyDescWide
+20b78ee12ecdb57d=LoopOnlyDescWide
+eb85ee57dc64978f=LoopOnlyDescWide
+64ea0f3428db6a24=LoopOnlyDescWide

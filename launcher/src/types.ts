@@ -1,0 +1,329 @@
+export type Values = Record<string, string>
+export type Language =
+  | 'auto'
+  | 'ar'
+  | 'en'
+  | 'zh-CN'
+  | 'zh-TW'
+  | 'es'
+  | 'pt-BR'
+  | 'fr'
+  | 'de'
+  | 'ru'
+  | 'it'
+  | 'pl'
+  | 'tr'
+  | 'ja'
+  | 'ko'
+export type Tab = 'Play' | 'Settings' | 'Benchmark' | 'Saves' | 'Mods' | 'System' | 'Logs'
+export type ProcessKind = 'play' | 'shaders' | 'profile'
+export type SettingsTab = 'graphics' | 'display' | 'controls' | 'game' | 'launcher' | 'advanced' | 'experimental' | 'keybinds' | 'version'
+export type SprintMode = 'click' | 'hold' | 'tap' | 'holda'
+export type PromptStyle = 'auto' | 'keys' | 'xbox' | 'playstation'
+export type AutoCenterMode = 'auto' | 'off' | 'on'
+export type LogFilter = 'all' | 'game' | 'shaders' | 'launcher' | 'problems'
+export type BackendPresetId = 'ember' | 'obsidian' | 'paper' | 'vice' | 'ocean' | 'leonida' | 'zinc' | 'chalk'
+export type PresetId = BackendPresetId | 'ink'
+
+export interface Paths {
+  gameDir: string
+  larpExe: string
+  dataDir: string
+  cacheDir: string
+  bindings: string
+  shaderReplace: string
+  modsDir: string
+}
+
+export interface LaunchOptions {
+  console: string
+  resolution: string
+  skipIntro: boolean
+  streamBudget: number | null
+  cardBudget: number | null
+  keptMipsMb: number | null
+  ultimateEdition: boolean
+  viceCityPack: boolean
+  dlssPreset: string
+  dlssInt8: string
+  rt: string
+  mipBias: number | null
+  subrenderWorkers: number
+  lazyPipelines: boolean
+  prepareMode: 'full' | 'balanced' | 'fast'
+  hidePipelineBanner: boolean
+  autoMinimize: boolean
+  autoRuntimes: boolean
+  gameLanguage: string
+  ultrawide: boolean
+  disableNativeMods: boolean
+  noLetterbox: boolean
+  allowTearing: boolean
+  vsync: boolean
+  asyncCompute: boolean
+  steadierSound: boolean
+  weatherFix: boolean
+  rainFix: boolean
+  gpuCrashDiagnostics: boolean
+  gpuCrashAuto: boolean
+  dsInput: 'auto' | 'native' | 'sdl'
+  dsTriggers: boolean
+  dsTriggerStrength: string
+  dsLightbar: string
+  dsHaptics: boolean
+  dstorageCacheGb: number | null
+  useMfgUnlocker: boolean
+  mfgUnlocker: string
+}
+
+export interface Theme {
+  preset: string
+  colors: Values
+}
+
+export interface LinuxOptions {
+  runner: 'proton' | 'wine'
+  proton: string
+  wine: string
+  protonPrefix: string
+  winePrefix: string
+  fsr: string
+  gameFile: string
+  automatic?: Partial<Record<'gameDir' | 'dataDir' | 'cacheDir', string>>
+  pins: Partial<Record<'frame_rate' | 'display_mode' | 'upscaler' | 'upscaler_mode' | 'frame_generation', string>>
+}
+
+export interface PlatformFacts {
+  updateMode: 'automatic' | 'manual'
+  archive: string
+  profile: boolean
+  agility: boolean
+  shortcut: boolean
+  requiredChecks: string[]
+  actions: string[]
+  runtimeDir: string | null
+  core: string
+  shaderDir: string | null
+  dataDir: string
+  cacheDir: string
+  logs: string
+  runnerChoices: LinuxOptions['runner'][]
+  defaultPins: LinuxOptions['pins']
+  pickers: [string, 'directory' | 'fileOrDirectory' | 'file' | 'exe'][]
+  prefixes: [string, string] | null
+  importPath: string | null
+  keyHints: [string, string][]
+  messages: [string, string][]
+}
+
+export interface Config {
+  linux?: LinuxOptions
+  rainFixDefaultV090: boolean
+  rememberWindowState: boolean
+  paths: Paths
+  launch: LaunchOptions
+  activeProfile: string
+  profiles: Record<string, { launch: LaunchOptions; settings: Values }>
+  theme: Theme
+  language: Language
+}
+
+export interface Definition {
+  key: string
+  label: string
+  description: string
+  choices: string[]
+  defaultDetail: string | null
+  advanced: boolean
+  launchOnly: boolean
+}
+
+export interface CoreMismatch {
+  launcherBuild: string
+  selectedBuild: string
+  selected: string
+  bundled: string | null
+}
+
+export interface RuntimeStatus {
+  packages: Package[]
+  mismatch: CoreMismatch | null
+}
+
+export interface Bootstrap {
+  platform: PlatformFacts
+  startupStatus: import('./api/diagnostics').DiagnosticStatus | null
+  firstRun: boolean
+  appVersion: string
+  systemLanguage: string | null
+  config: Config
+  configPath: string
+  defaultLaunch: LaunchOptions
+  singleKeyActions: string[]
+  definitions: Definition[]
+  notice: string | null
+}
+
+export interface UpdateInfo {
+  currentVersion: string
+  latestVersion: string
+  updateAvailable: boolean
+  releaseName: string
+  releaseUrl: string
+  notes: string
+  assetUrl: string | null
+  assetSize: number | null
+  checksumsUrl: string | null
+  source?: string
+}
+
+export interface UpdateProgress {
+  stage: string
+  message: string
+  bytes: number
+  total: number | null
+}
+
+export interface Hardware {
+  displayWidth?: number
+  displayHeight?: number
+  arch: 'turing' | 'ampere' | 'ada' | 'blackwell' | 'rdna2' | 'rdna3' | 'rdna4' | 'arc' | 'unknown'
+  gpu: string | null
+  vendorId: number | null
+  vramBytes: number | null
+  driverVersion?: string
+  additionalAdapters?: { gpu: string, vramBytes: number, driverVersion?: string }[]
+  logicalCores: number
+  os: string
+}
+
+export interface ProcessStatus {
+  kind: ProcessKind
+  active: boolean
+  message: string
+  done: number | null
+  total: number | null
+  failed: boolean
+  cancelled: boolean
+  startupError: 'agility' | 'gameBuild' | 'enhancedBarriers' | { d3d12: number } | null
+}
+
+export interface LogLine {
+  source: string
+  text: string
+}
+
+export interface Package {
+  id: string
+  title: string
+  detail: string
+  folder: string
+  status: 'Verified' | 'Installed' | 'Missing'
+  missing: string[]
+  mismatched: string[]
+}
+
+export interface RuntimeProgress {
+  id: string
+  message: string
+  bytes: number
+  total: number | null
+}
+
+export interface PathCheckState {
+  version?: string
+  state: 'ok' | 'missing' | 'optional' | 'error'
+  detail: string
+}
+
+export interface LiveTelemetry {
+  startedAt: number | null
+  fps: number | null
+  frameMs: number | null
+  hasIntervalTotal?: boolean
+}
+
+export interface Bindings {
+  /** bindings.ini `Enabled`; false when the user turned VODKA's mouse & keyboard off (e.g. for TrueKeys). Not editable in the UI, only round-tripped. */
+  enabled: boolean
+  sensitivity: number
+  nativeAim: boolean
+  aimSensitivity: number
+  invertY: boolean
+  menuMouse: boolean
+  prompts: PromptStyle
+  keyboardDriving: boolean
+  vehicleAutoCenter: AutoCenterMode
+  nativeActions: boolean
+  aircraftBumperYaw: boolean
+  aircraftTenkeyless: boolean
+  autoPadLayout: boolean
+  wheelWeaponSwitch: boolean
+  sprintMode: SprintMode
+  keys: Record<string, string[]>
+}
+
+export interface BindingsPayload {
+  source: { path: string; digest: string | null }
+  bindings: Bindings | null
+  error: string | null
+}
+
+export interface SetupCheck {
+  id: string
+  title: string
+  status: 'ok' | 'warn' | 'bad' | 'info'
+  detail: string
+  fix?: string | null
+  admin: boolean
+  reboot: boolean
+  /** Label of a button that opens the exact preview of a reversible change. */
+  review?: string | null
+  /** VODKA's earlier change is still in place and can be undone. */
+  restore?: boolean
+  /** A change waits for a restart of Windows. */
+  pendingRestart?: boolean
+  /** Key of the manual steps for this row. */
+  guide?: string | null
+}
+
+export interface PagefilePreview {
+  token: string
+  kind: 'append' | 'convert' | 'restore'
+  target: string
+  targetFreeGb: string | null
+  /** `null`: the registry value does not exist. */
+  before: string[] | null
+  after: string[] | null
+  changed: number[]
+  notes: string[]
+}
+
+export interface DxrPreview {
+  token: string
+  kind: 'apply' | 'restore'
+  app: string
+  exe: string
+  profile: string
+  prior: 'localOff' | 'inherited'
+}
+
+export type SetupPreview = PagefilePreview | DxrPreview
+
+export interface SetupOutcome {
+  outcome: string
+  code: number | null
+}
+
+export interface SaveSource {
+  dataDir: string
+  label: string
+  /** Only those the game shows. */
+  slots: number
+  otherProfiles: number
+  newest: number
+  /** The folder in use has no saves that an import would replace. */
+  importable: boolean
+  /** False for a folder used before on a network or removable drive. */
+  checked: boolean
+}
