@@ -1185,25 +1185,27 @@ impl HostPipeline {
                 }
             }
         }
-        // Scoped daylight phone-screen emissive boost (PascalVODKA v0.9.3): applied
-        // ONLY to `(mesh 5cbcffe7dfa18da4, pixel 909d7b7af414d9e0)` by patching a
-        // cloned container on the fly so lamps/taillights stay stock and the
-        // global shader cache stays 100% warm.
-        if stages.len() >= 2 && !lean && !fallback && !stages[1].2 {
-            let (first, pixel) = (stages[0].0, stages[1].0);
+        // The phone and ATM share this pair. Preserve the requested coverage mask
+        // and never reuse a linked signature for an unlinked draw (or vice versa).
+        if stages.len() >= 2 && !lean && !fallback {
+            let (first, pixel, masked) = (stages[0].0, stages[1].0, stages[1].2);
             if super::phone_emissive::is_phone_pair(&first.hash, pixel.stage, &pixel.hash)
                 && !pixel.container.is_empty()
-                && let Some(pixel_orig) = translation(pixel, false, fallback, lean)
+                && let Some(pixel_orig) = translation(pixel, masked, fallback, lean)
                 && !pixel_orig.replaced
             {
-                static PHONE_PIXEL: std::sync::OnceLock<Option<Arc<[u8]>>> = std::sync::OnceLock::new();
-                let phone = PHONE_PIXEL.get_or_init(|| {
+                type Variant = std::sync::OnceLock<Option<Arc<[u8]>>>;
+                static PHONE_PIXEL: [[Variant; 2]; 2] = [const { [const { Variant::new() }; 2] }; 2];
+                let variant = &PHONE_PIXEL[mesh_linked as usize][masked as usize];
+                let phone = variant.get_or_init(|| {
                     let Some(patched) = super::phone_emissive::patch_container(&pixel.container) else {
                         tracing::warn!("phone screen: container did not match expected 909d signature; stock kept");
                         return None;
                     };
                     let host = if mesh_linked {
-                        larp_shader::emit::link_pixel(&patched, false, lean)
+                        larp_shader::emit::link_pixel(&patched, masked, lean)
+                    } else if masked {
+                        larp_shader::emit::translate_quad_masked(&patched)
                     } else {
                         larp_shader::emit::translate(&patched)
                     };
@@ -1218,6 +1220,7 @@ impl HostPipeline {
                                 mesh = %first.hash,
                                 pixel = %pixel.hash,
                                 mesh_linked,
+                                masked,
                                 "phone screen: daylight emissive boost applied to this pipeline only"
                             );
                             Some(Arc::from(bytes))

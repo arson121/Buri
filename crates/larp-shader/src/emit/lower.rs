@@ -9418,6 +9418,63 @@ impl<'a> Lower<'a> {
         v.is_some_and(|v| self.x.st.masks.contains_key(&v))
     }
 
+    fn screen_gradient_squared(&mut self, id: usize, col: u8) -> Result<V, Why> {
+        let Val::I32(bits) = self.load_input(id, col) else { return Err("missing screen UV") };
+        // Evaluate both coarse derivatives before the emissive branches diverge.
+        let e = self.s.entry;
+        let uv = self.s.m.cast(e, Cast::Bitcast, bits, self.s.t.f32);
+        let dx = self.s.op(e, "unary.f32", Attr::ReadNone, self.s.t.f32, 83, &[uv]);
+        let dy = self.s.op(e, "unary.f32", Attr::ReadNone, self.s.t.f32, 84, &[uv]);
+        let xx = self.s.m.bin(e, Bin::Mul, dx, dx);
+        let yy = self.s.m.bin(e, Bin::Mul, dy, dy);
+        Ok(self.s.m.bin(e, Bin::Add, xx, yy))
+    }
+
+    /// The phone and ATM use the same material. Estimate projected height and
+    /// aspect from TEXCOORD0 so wide and distant screens retain stock exposure.
+    fn screen_emissive(&mut self, boosted: V, inverse: V) -> Result<V, Why> {
+        let id = self.s.inputs.iter().position(|e| {
+            e.name.eq_ignore_ascii_case("texcoord") && e.index == 0 && e.cols >= 2 && e.comp == 9
+        }).ok_or("missing screen TEXCOORD0")?;
+        let u2 = self.screen_gradient_squared(id, 0)?;
+        let v2 = self.screen_gradient_squared(id, 1)?;
+        let c = self.cur;
+        let one = self.s.m.f32(1f32.to_bits());
+        let two = self.s.m.f32(2f32.to_bits());
+        let epsilon = self.s.m.f32(1e-9f32.to_bits());
+        let denom = self.binary(35, v2, epsilon);
+        let aspect2 = self.s.m.bin(c, Bin::SDiv, u2, denom);
+        let threshold = self.s.m.f32(1.25f32.to_bits());
+        let portrait = self.s.m.bin(c, Bin::Sub, aspect2, threshold);
+        let portrait = self.unary(7, portrait);
+        // Fade in as projected height increases from 128 to about 181 pixels.
+        let scale = self.s.m.f32(32768f32.to_bits());
+        let size = self.s.m.bin(c, Bin::Mul, v2, scale);
+        let near = self.s.m.bin(c, Bin::Sub, two, size);
+        let near = self.unary(7, near);
+        let phone = self.s.m.bin(c, Bin::Mul, portrait, near);
+
+        // Recover L from the stock 1/L. Fade in over L=32..64 and bound
+        // the daylight scale to min(16, max(L/32, 16 * patched exposure)).
+        let stock = self.as_float(inverse);
+        let safe = self.binary(35, stock, epsilon);
+        let lux = self.s.m.bin(c, Bin::SDiv, one, safe);
+        let start = self.s.m.f32(32f32.to_bits());
+        let floor = self.s.m.bin(c, Bin::SDiv, lux, start);
+        let day = self.s.m.bin(c, Bin::Sub, floor, one);
+        let day = self.unary(7, day);
+        let weight = self.s.m.bin(c, Bin::Mul, day, phone);
+        let boost = self.as_float(boosted);
+        let cap = self.s.m.f32(16f32.to_bits());
+        let high = self.s.m.bin(c, Bin::Mul, boost, cap);
+        let gain = self.binary(35, high, floor);
+        let gain = self.binary(36, gain, cap);
+        let delta = self.s.m.bin(c, Bin::Sub, gain, stock);
+        let extra = self.s.m.bin(c, Bin::Mul, delta, weight);
+        let result = self.s.m.bin(c, Bin::Add, stock, extra);
+        Ok(self.as_int(result))
+    }
+
     fn sop(&mut self, inst: &Inst) -> Result<(), Why> {
         let Fields::Sop { dst, src, imm } = &inst.fields else {
             unreachable!()
@@ -9871,7 +9928,15 @@ impl<'a> Lower<'a> {
                 };
                 let t = self.s.m.cmp(c, p, a, b);
                 // SCC is 1 iff src0 won the comparison (`src0 < src1` or `src0 > src1`).
-                (self.s.m.select(c, t, a, b), Some(t))
+                let mut value = self.s.m.select(c, t, a, b);
+                // Only the two final scale selects in the cloned phone_emissive program.
+                if name == "s_max_u32" && matches!(inst.machine.offset, 0x165c | 0x1784)
+                    && self.x.native.code.len() == 7040
+                    && super::by_hash::code_key(&self.x.native.code) == 0x314b_fbf5_3635_fa26
+                {
+                    value = self.screen_emissive(value, b)?;
+                }
+                (value, Some(t))
             }
             "s_abs_i32" => {
                 let a = src32(self, 0)?;
