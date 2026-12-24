@@ -107,7 +107,10 @@ pub(super) fn dlss_fg_runtime(
     }
     match nvidia_arch().as_deref() {
         Some("turing" | "ampere") if int8 => DlssFg::Int8,
-        Some("turing" | "ampere") if launch.use_mfg_unlocker && choice.starts_dlss() => DlssFg::Unlocker,
+        // Keep v0.7.6 compatibility on Turing/Ampere: load MFGUnlocker whenever
+        // enabled and Streamline is present (even when in-game FG is off/FSR so
+        // OptiScaler + MFG-Unlocker 3x/4x setups work seamlessly).
+        Some("turing" | "ampere") if launch.use_mfg_unlocker => DlssFg::Unlocker,
         // Native 2x is ready without a plugin (#3798).
         Some("ada")
             if launch.use_mfg_unlocker && choice.starts_dlss() && choice.multiplier != "2x" =>

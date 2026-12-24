@@ -233,3 +233,137 @@ fn wait_for(fence: &ID3D12Fence, value: u64) {
 pub(crate) fn async_counts() -> [u64; 4] {
     ASYNC_COUNTS.each_ref().map(|c| c.load(Ordering::Relaxed))
 }
+
+// Opt-in NVIDIA VRAM residency priorities (`LARP_NV_RESIDENCY_PRIORITY=1`),
+// adapted from VIctory Bogdy V2.5/V2.7 (`crates/bogdy-gpu/src/residency.rs`, GPL-3.0).
+//
+// Under memory pressure on a 6–12 GB NVIDIA card, WDDM ranks all committed
+// textures equally and may evict active render targets or depth buffers over
+// PCIe before cold streamed textures. Assigning HIGH to render targets/depth
+// and Elevated to UAV textures keeps hot frame targets resident first with
+// zero quality impact and zero overhead when within budget.
+
+/// Opt-in environment variable for NVIDIA texture residency priorities.
+pub(crate) const NV_PRIORITY_SWITCH: &str = "LARP_NV_RESIDENCY_PRIORITY";
+
+/// Residency tier for a committed card texture.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Tier {
+    Critical,
+    Elevated,
+}
+
+impl Tier {
+    /// `HIGH` for render targets/depth, midpoint between `NORMAL` and `HIGH` for UAVs.
+    pub(crate) const fn raw(self) -> D3D12_RESIDENCY_PRIORITY {
+        match self {
+            Tier::Critical => D3D12_RESIDENCY_PRIORITY_HIGH,
+            Tier::Elevated => D3D12_RESIDENCY_PRIORITY(0x9000_0000_u32 as i32),
+        }
+    }
+}
+
+/// Maps `D3D12_RESOURCE_FLAGS` to a residency tier (`None` leaves read-only streamed
+/// textures at the default `NORMAL` priority so WDDM trims them first).
+pub(crate) const fn tier_for_flags(flags: u32) -> Option<Tier> {
+    const ALLOW_RENDER_TARGET: u32 = 1;
+    const ALLOW_DEPTH_STENCIL: u32 = 2;
+    const ALLOW_UNORDERED_ACCESS: u32 = 4;
+    if flags & (ALLOW_RENDER_TARGET | ALLOW_DEPTH_STENCIL) != 0 {
+        Some(Tier::Critical)
+    } else if flags & ALLOW_UNORDERED_ACCESS != 0 {
+        Some(Tier::Elevated)
+    } else {
+        None
+    }
+}
+
+fn nv_priority_asked(nvidia: bool, value: Option<&str>) -> bool {
+    nvidia
+        && value.is_some_and(|v| {
+            let v = v.trim();
+            v == "1"
+                || ["on", "true", "yes"]
+                    .iter()
+                    .any(|w| v.eq_ignore_ascii_case(w))
+        })
+}
+
+fn nv_priority_on() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        let active = nv_priority_asked(
+            larp_shader::emit::host_nvidia(),
+            std::env::var(NV_PRIORITY_SWITCH).ok().as_deref(),
+        );
+        if active {
+            tracing::info!(
+                "residency: NVIDIA texture residency priorities active (LARP_NV_RESIDENCY_PRIORITY=1): RT/DS=HIGH, UAV=ELEVATED"
+            );
+        }
+        active
+    })
+}
+
+static PRIORITIZED: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+
+/// Assigns a residency priority to committed card `texture` based on its
+/// `D3D12_RESOURCE_FLAGS`, when `LARP_NV_RESIDENCY_PRIORITY=1` is active on NVIDIA.
+pub(crate) fn prioritize_texture(device: &ID3D12Device, texture: &ID3D12Resource, flags: u32) {
+    let Some(tier) = tier_for_flags(flags) else { return };
+    if !nv_priority_on() {
+        return;
+    }
+    let (Ok(device1), Ok(pageable)) = (device.cast::<ID3D12Device1>(), texture.cast::<ID3D12Pageable>()) else {
+        return;
+    };
+    let objects = [Some(pageable)];
+    let priorities = [tier.raw()];
+    // SAFETY: one live pageable and one priority, in arrays of one.
+    match unsafe { device1.SetResidencyPriority(1, objects.as_ptr(), priorities.as_ptr()) } {
+        Ok(()) => {
+            PRIORITIZED[0].fetch_add(1, Ordering::Relaxed);
+        }
+        Err(e) => {
+            PRIORITIZED[1].fetch_add(1, Ordering::Relaxed);
+            static SAID: AtomicBool = AtomicBool::new(false);
+            if !SAID.swap(true, Ordering::Relaxed) {
+                tracing::info!(error = %e, "residency: SetResidencyPriority refused for a texture (said once)");
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn targets_and_depth_come_first_shader_written_second_and_streamed_stay_default() {
+        assert_eq!(tier_for_flags(0), None);
+        assert_eq!(tier_for_flags(1), Some(Tier::Critical));
+        assert_eq!(tier_for_flags(2), Some(Tier::Critical));
+        assert_eq!(tier_for_flags(1 | 4), Some(Tier::Critical));
+        assert_eq!(tier_for_flags(2 | 4), Some(Tier::Critical));
+        assert_eq!(tier_for_flags(4), Some(Tier::Elevated));
+        assert_eq!(tier_for_flags(8), None);
+    }
+
+    #[test]
+    fn the_tiers_lie_between_default_and_high() {
+        let normal = D3D12_RESIDENCY_PRIORITY_NORMAL.0 as u32;
+        let (elevated, critical) = (Tier::Elevated.raw().0 as u32, Tier::Critical.raw().0 as u32);
+        assert!(normal < elevated && elevated < critical);
+        assert_eq!(critical, D3D12_RESIDENCY_PRIORITY_HIGH.0 as u32);
+        assert!(critical < D3D12_RESIDENCY_PRIORITY_MAXIMUM.0 as u32);
+    }
+
+    #[test]
+    fn nv_priority_gates_strictly_to_nvidia_opt_in() {
+        assert!(!nv_priority_asked(false, Some("1")));
+        assert!(!nv_priority_asked(true, None));
+        assert!(!nv_priority_asked(true, Some("0")));
+        assert!(nv_priority_asked(true, Some("1")));
+        assert!(nv_priority_asked(true, Some("on")));
+    }
+}

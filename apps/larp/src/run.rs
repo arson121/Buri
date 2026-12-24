@@ -308,6 +308,12 @@ pub fn run(
     crate::hooks::turn_limit(&hash, image.base());
     // SAFETY: this image is mapped for the original hash, before any title thread starts.
     unsafe { crate::batch_contexts::install(&hash, image.base()) };
+    // SAFETY: verified retail 1.0.2.1 sites on the idle mapped image.
+    unsafe {
+        let img_size = image.info().size_of_image as usize;
+        crate::cull_area::install(&hash, image.base(), img_size);
+        crate::tupdate::install(&hash, image.base(), img_size);
+    }
     crate::hooks::population(&hash, image.base());
     crate::hooks::aim_vignette(&hash, image.base());
     crate::hooks::rain_height_range(&hash, image.base());

@@ -66,6 +66,9 @@ struct Opt {
     /// The environment's value, when a variable fixes the option: its text
     /// and the number.
     env: Option<(String, f64)>,
+    /// The layer's default where the file leaves the option at `default`: on a card without
+    /// inline ray tracing, [`NO_RT_DEFAULTS`] (set at the title's first settings apply).
+    host: Option<f64>,
 }
 
 fn definitions() -> impl Iterator<Item = &'static Setting> {
@@ -87,6 +90,7 @@ impl Opt {
             .as_ref()
             .map(|e| e.1)
             .or_else(|| self.running.map(|i| self.def.choices[i].value))
+            .or(self.host)
     }
 
     /// When a change takes effect in this run. One of the layer's own
@@ -579,6 +583,7 @@ fn options(path: &Path, file: &file::File) -> Vec<Opt> {
             queued: None,
             title: None,
             env: env(def),
+            host: None,
         })
         .collect();
     for line in file.strays() {
@@ -968,7 +973,41 @@ unsafe fn apply_draw_scale(block: *mut u8, opts: &[Opt], scale: Option<f64>) {
 /// # Safety
 /// `block` must be the title's settings block, [`BLOCK_SIZE`] bytes,
 /// writable, and not read by another thread meanwhile.
+/// Settings lowered by default on a card without inline ray tracing when `settings.ini`
+/// leaves them at `default`: keeps the title's ray-traced and soft/screen-space shadow
+/// passes from running broken or wasteful passes on non-DXR GPUs, while keeping directional
+/// shadow maps at `high` to save AliasPool VRAM on 6 GiB cards.
+const NO_RT_DEFAULTS: &[(&str, f64)] = &[
+    ("rt_directional_shadows", 0.0),                  // low
+    ("rt_local_shadows", 0.0),                        // low
+    ("rt_lod_light_shadows", 0.0),                    // off
+    ("rt_dynamic_shadows", 0.0),                      // off
+    ("directional_screen_space_shadow_quality", 0.0), // 0
+    ("shadow_soft_shadows", 0.0),                     // low
+    ("directional_shadow_quality", 2.0),              // high (saves ~100-150 MB AliasPool vs ultra on 6 GiB)
+    ("global_illumination_quality", 0.0),             // low
+    ("reflection_quality", 0.0),                      // low
+];
+
+/// The value [`NO_RT_DEFAULTS`] puts in for an option whose no-ray-tracing
+/// value is `want`, with `title` the value the title's block holds: `None`
+/// when the title is already at or under it, so a default only ever lowers a
+/// setting and never raises one above what the title chose (a medium shadow
+/// quality stays medium rather than becoming high).
+fn no_rt_value(want: f64, title: Option<f64>) -> Option<f64> {
+    match title {
+        Some(t) if want >= t => None,
+        _ => Some(want),
+    }
+}
+
+fn no_inline_rt() -> bool {
+    static NO: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *NO.get_or_init(|| !larp_gpu::has_inline_rt())
+}
+
 pub unsafe fn applying(block: *mut u8) {
+    let no_rt = no_inline_rt();
     // Vibration & Haptics Strength, confirmed at all 11 positions in
     // 1.0.2.1. The title copies this u32 at +0x1d708fe. Observe it even
     // when no launcher settings override is active.
@@ -979,6 +1018,40 @@ pub unsafe fn applying(block: *mut u8) {
     let Some(s) = guard.as_mut() else { return };
     let first = !s.applied;
     s.applied = true;
+    if first && no_rt {
+        let mut given = Vec::new();
+        let mut kept = Vec::new();
+        for o in s.opts.iter_mut().filter(|o| o.env.is_none() && o.running.is_none()) {
+            let Some(&(_, want)) = NO_RT_DEFAULTS.iter().find(|(k, _)| *k == o.def.key) else {
+                continue;
+            };
+            // SAFETY: `block` is the title's settings block, `BLOCK_SIZE` bytes.
+            let title = unsafe { get(block, o.def.target) };
+            let Some(v) = no_rt_value(want, title) else {
+                if let Some(t) = title.filter(|&t| t < want) {
+                    kept.push(format!("{} {}", o.def.key, o.number(t)));
+                }
+                continue;
+            };
+            o.host = Some(v);
+            given.push(format!("{} {}", o.def.key, o.number(v)));
+        }
+        let mut said = Vec::new();
+        if !given.is_empty() {
+            said.push(format!("put in where the file says default: {}", given.join(", ")));
+        }
+        if !kept.is_empty() {
+            said.push(format!("kept the title's lower values: {}", kept.join(", ")));
+        }
+        println!(
+            "settings       no inline ray tracing on this card: {}",
+            if said.is_empty() {
+                "every setting for it is set in the file".to_owned()
+            } else {
+                said.join("; ")
+            }
+        );
+    }
     let draw_scale = draw_scale_value(&s.opts);
     let mut ours = Vec::new();
     for o in &mut s.opts {
@@ -1301,7 +1374,7 @@ pub unsafe fn asking(manager: usize) {
                 pick.map_or("default", |i| o.def.choices[i].text)
             ));
         } else if o.def.target.in_block()
-            && let Some(v) = pick.map(|i| o.def.choices[i].value).or(o.title)
+            && let Some(v) = pick.map(|i| o.def.choices[i].value).or(o.host).or(o.title)
         {
             // SAFETY: our copy, BLOCK_SIZE bytes.
             unsafe { put(block, o.def.target, v) };
@@ -1644,6 +1717,26 @@ mod tests {
     }
 
     #[test]
+    fn no_rt_defaults_only_lower_a_setting() {
+        // Every NO_RT_DEFAULTS entry names a real setting and valid choice.
+        for &(key, value) in NO_RT_DEFAULTS {
+            let s = SETTINGS.iter().find(|s| s.key == key).unwrap_or_else(|| panic!("{key} is no option"));
+            assert!(s.choices.iter().any(|c| c.value == value), "{key}: {value} is not one of its values");
+        }
+        // A title that picked medium (1) keeps it: high (2) is not put in.
+        assert_eq!(no_rt_value(2.0, Some(1.0)), None);
+        // Ultra (3) is capped to high.
+        assert_eq!(no_rt_value(2.0, Some(3.0)), Some(2.0));
+        // Equal values are left as the title has them.
+        assert_eq!(no_rt_value(2.0, Some(2.0)), None);
+        // Off stays off; an enabled title setting is turned off.
+        assert_eq!(no_rt_value(0.0, Some(0.0)), None);
+        assert_eq!(no_rt_value(0.0, Some(2.0)), Some(0.0));
+        // No title value (a target outside the block): the default still holds.
+        assert_eq!(no_rt_value(2.0, None), Some(2.0));
+    }
+
+    #[test]
     fn hdr_refresh_does_not_replace_the_title_default() {
         for step in [STEP_GIVEN, STEP_BACK] {
             assert_eq!(hdr_title_level(51.0, step, 50), 50.0);
@@ -1964,7 +2057,7 @@ mod tests {
         for (key, expected) in [("upscaler", "Game Default (TAAU)"), ("reflex", "off")] {
             let def = SETTINGS.iter().find(|d| d.key == key).unwrap();
             let i = def.choices.iter().position(|choice| choice.text == "off").unwrap();
-            let opt = Opt { def, wanted: Some(i), running: Some(i), queued: None, title: None, env: None };
+            let opt = Opt { def, wanted: Some(i), running: Some(i), queued: None, title: None, env: None, host: None };
             assert_eq!(opt.text(Some(i)), expected);
             assert_eq!(opt.def.choices[i].text, "off");
         }
@@ -2116,7 +2209,7 @@ mod tests {
         *state() = Some(State {
             path: path.clone(),
             file: file::File::parse(contents),
-            opts: vec![Opt { def, wanted: off, running: off, queued: None, title: None, env: None }],
+            opts: vec![Opt { def, wanted: off, running: off, queued: None, title: None, env: None, host: None }],
             menu: menu::Menu::default(),
             manager: None,
             live: false,

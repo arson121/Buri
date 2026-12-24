@@ -1,4 +1,5 @@
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::{HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT};
@@ -45,6 +46,39 @@ fn set_now(event: HANDLE) -> bool {
     unsafe { WaitForSingleObject(event, 0) == WAIT_OBJECT_0 }
 }
 
+/// One gap between two 1-second watchdog slices longer than this is treated as
+/// a PC suspend/resume rather than a stuck GPU (once per wait).
+const RESUME_GAP: Duration = Duration::from_secs(5);
+
+/// Tracks elapsed card-wait time across 1-second slices with one-shot
+/// suspend/resume tolerance (adapted from VIctory Bogdy V2.7.0, GPL-3.0).
+struct Stopwatch {
+    start: Instant,
+    last: Instant,
+    restarted: bool,
+}
+
+impl Stopwatch {
+    fn new(now: Instant) -> Self {
+        Self {
+            start: now,
+            last: now,
+            restarted: false,
+        }
+    }
+
+    fn look(&mut self, now: Instant, resume: Option<Duration>) -> (Duration, bool) {
+        let gap = now.saturating_duration_since(self.last);
+        self.last = now;
+        if !self.restarted && resume.is_some_and(|r| gap > r) {
+            self.restarted = true;
+            self.start = now;
+            return (Duration::ZERO, true);
+        }
+        (now.saturating_duration_since(self.start), false)
+    }
+}
+
 /// Waits in one-second slices so removal and a stuck GPU are recognized
 /// before the title's own watchdog times out, after a short spin
 /// ([`SPIN`]) that ends the waits the card is about to meet.
@@ -54,6 +88,7 @@ pub(super) fn wait(event: HANDLE, what: &str, on_slow: impl FnOnce()) {
     }
     let mode = mode();
     let start = Instant::now();
+    let mut watch = Stopwatch::new(start);
     let bound = bound();
     let mut on_slow = Some(on_slow);
     loop {
@@ -85,7 +120,18 @@ pub(super) fn wait(event: HANDLE, what: &str, on_slow: impl FnOnce()) {
                 "host GPU device removed while waiting for {what}"
             ));
         }
-        let elapsed = start.elapsed();
+        let (elapsed, resumed) = watch.look(Instant::now(), Some(RESUME_GAP));
+        if resumed {
+            static SAID: AtomicBool = AtomicBool::new(false);
+            if !SAID.swap(true, Ordering::Relaxed) {
+                tracing::warn!(
+                    what,
+                    seconds = RESUME_GAP.as_secs(),
+                    "card wait: wait slice exceeded {} s (PC suspend/resume?); restarting watchdog elapsed count once",
+                    RESUME_GAP.as_secs()
+                );
+            }
+        }
         if bound.is_some_and(|bound| elapsed >= bound) {
             let context = format!(
                 "card wait for {what} exceeded LARP_CARD_WAIT_BOUND_S after {} s, submissions started {}, finished {}",
@@ -155,5 +201,31 @@ mod tests {
         let took = began.elapsed();
         assert!(took >= Duration::from_millis(20) && took < Duration::from_secs(1), "{took:?}");
         setter.join().unwrap();
+    }
+
+    #[test]
+    fn stopwatch_restarts_once_after_suspend_and_still_catches_stuck_gpu() {
+        let t0 = Instant::now();
+        let resume = Some(Duration::from_secs(5));
+        let mut w = Stopwatch::new(t0);
+        assert_eq!(w.look(t0 + Duration::from_secs(2), resume), (Duration::from_secs(2), false));
+        // 10-minute PC suspend gap resets the elapsed count once.
+        let woke = t0 + Duration::from_secs(602);
+        assert_eq!(w.look(woke, resume), (Duration::ZERO, true));
+        assert_eq!(w.look(woke + Duration::from_secs(1), resume), (Duration::from_secs(1), false));
+        // Second long gap in the same wait is NOT treated as another suspend.
+        assert_eq!(w.look(woke + Duration::from_secs(31), resume), (Duration::from_secs(31), false));
+
+        // A stuck GPU with repeated 6s looks still reaches the 30s bound.
+        let mut slow = Stopwatch::new(t0);
+        let mut restarts = 0;
+        let mut last = Duration::ZERO;
+        for n in 1..=7u64 {
+            let (elapsed, resumed) = slow.look(t0 + Duration::from_secs(6 * n), resume);
+            restarts += u32::from(resumed);
+            last = elapsed;
+        }
+        assert_eq!(restarts, 1);
+        assert!(last >= Duration::from_secs(30));
     }
 }

@@ -114,6 +114,7 @@ fn sync_and_async_read_all_keep_duplicate_entries_in_manifest_order() {
         let hr = if asynchronous {
             let mut block = async_tests::block();
             assert_eq!(read_async(null(), &slot, null(), 0, &mut block), S_OK);
+            assert_eq!(xasync::XAsyncGetStatus(&mut block, true), S_OK);
             read_result(null(), &mut block, bytes.len(), out, &mut count)
         } else {
             read_blobs(null(), &slot, null(), &mut count, bytes.len(), out)
@@ -155,6 +156,7 @@ fn sync_and_async_reads_preserve_pointers_and_small_buffer_retries() {
 
     let mut block = async_tests::block();
     assert_eq!(read_async(null(), &slot, null(), 0, &mut block), S_OK);
+    assert_eq!(xasync::XAsyncGetStatus(&mut block, true), S_OK);
     let mut used = 0;
     assert_eq!(xasync::XAsyncGetResultSize(&mut block, &mut used), S_OK);
     assert_eq!(used, 55);
@@ -205,7 +207,7 @@ fn failed_batch_leaves_the_output_untouched_and_reports_async_failure_on_complet
 
     let mut block = async_tests::block();
     assert_eq!(read_async(null(), &slot, names.as_ptr(), count, &mut block), S_OK);
-    assert_eq!(xasync::XAsyncGetStatus(&mut block, false), BLOB_NOT_FOUND);
+    assert_eq!(xasync::XAsyncGetStatus(&mut block, true), BLOB_NOT_FOUND);
     assert_eq!(
         read_result(null(), &mut block, bytes.len(), out, &mut count),
         BLOB_NOT_FOUND

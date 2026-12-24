@@ -215,6 +215,23 @@ fn allocate_with_cushion(
     result
 }
 
+/// Minimum size for a texture's dedicated 2 MiB cached page commit.
+///
+/// Ported from PengVIn (`crates/pengvin-hle/src/modules/xmem.rs`, GPL-3.0):
+/// the title's texture creation asks for its own cached 2 MiB page even for
+/// 4–16 KiB textures. Returning null causes the title to sub-allocate them from
+/// its own GPU heap and mark ownership so they are freed on release; otherwise
+/// ~65 2-MiB regions/sec leak over long sessions.
+const SMALL_TEXTURE_PAGE: usize = 64 << 10;
+
+fn small_texture_commit(size: usize, kind: u32, flags: u64, protect: u32) -> bool {
+    size < SMALL_TEXTURE_PAGE
+        && kind & PAGES_64K == PAGES_2M
+        && kind & MEM_COMMIT != 0
+        && flags == 0x283
+        && protect == 0x2004
+}
+
 pub extern "system" fn XMemVirtualAlloc(
     base: *mut c_void,
     size: usize,
@@ -222,6 +239,13 @@ pub extern "system" fn XMemVirtualAlloc(
     flags: u64,
     protect: u32,
 ) -> *mut c_void {
+    if base.is_null() && small_texture_commit(size, kind, flags, protect) {
+        tracing::debug!(
+            size,
+            "XMemVirtualAlloc: refusing 2 MiB page commit for small texture; title falls back to its own heap"
+        );
+        return std::ptr::null_mut();
+    }
     let (asked_kind, asked_protect) = (kind, protect);
     let alignment = if kind & (PAGES_2M | PAGES_64K_BIT) == PAGES_2M {
         2 * MIB
@@ -2295,5 +2319,28 @@ mod default_allocator_tests {
     fn an_allocation_whose_registration_fails_is_null() {
         let block = alloc_default(1000, 0, |_, _| false);
         assert!(block.is_null());
+    }
+
+    #[test]
+    fn small_texture_2m_commits_are_refused_so_title_uses_its_gpu_heap() {
+        let commit = MEM_RESERVE | MEM_COMMIT;
+        for (size, kind, flags, protect, refused) in [
+            (4096, PAGES_2M | commit, 0x283, 0x2004, true),
+            (16384, PAGES_2M | commit, 0x283, 0x2004, true),
+            (SMALL_TEXTURE_PAGE - 1, PAGES_2M | commit, 0x283, 0x2004, true),
+            (SMALL_TEXTURE_PAGE, PAGES_2M | commit, 0x283, 0x2004, false),
+            (4096, PAGES_64K | commit, 0x283, 0x2004, false),
+            (4096, PAGES_2M | commit, 0x183, 0x2004, false),
+            (4096, PAGES_2M | commit, 0x283, 0x4, false),
+            (4096, PAGES_2M | MEM_RESERVE, 0x283, 0x2004, false),
+        ] {
+            assert_eq!(
+                small_texture_commit(size, kind, flags, protect),
+                refused,
+                "size={size:#x} kind={kind:#x} flags={flags:#x} protect={protect:#x}"
+            );
+        }
+        let refused_ptr = XMemVirtualAlloc(std::ptr::null_mut(), 4096, PAGES_2M | commit, 0x283, 0x2004);
+        assert!(refused_ptr.is_null());
     }
 }

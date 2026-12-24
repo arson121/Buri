@@ -1648,9 +1648,10 @@ void main(uint3 group_id : SV_GroupID, uint gi : SV_GroupIndex)
         bool mode1 = ((post_flags & 16u) != 0u);
         uint wave_slot = (post_flags >> 6u) & 7u;
 #if defined(NO_RT_LIGHTING) && NO_RT_LIGHTING
-        // Skip the 8-step screen-space contact-shadow tail beyond 22 m where
-        // single-pixel contact shadows are sub-pixel invisible (keeps 0..22 m full 12-step).
-        bool do_tail = (!mode1 || (wave_flags[wave_slot] != 0u)) && (cs_depth_v2 <= 22.0f);
+        // Skip the 8-step screen-space contact-shadow tail beyond 48 m where
+        // single-pixel contact shadows are sub-pixel invisible (keeps 0..48 m full 12-step
+        // so curb/railing contact shadows don't pop in at mid-range).
+        bool do_tail = (!mode1 || (wave_flags[wave_slot] != 0u)) && (cs_depth_v2 <= 48.0f);
 #else
         bool do_tail = !mode1 || (wave_flags[wave_slot] != 0u);
 #endif

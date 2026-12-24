@@ -135,31 +135,31 @@ float3 no_rt_shade_outdoor_diffuse(
     float  goldenT = (1.0f - smoothstep(0.12f, 0.52f, saturate(domDir.z))) * (1.0f - nightT);
 
     // Macro overhead sky occlusion (bridges, overpasses, awnings, tree canopies).
-    // Balanced daytime shadow depth matching hardware RTGI (p05 ~0.13) now that
-    // post-FSR highlights reach full 0.97+ white, while keeping nights readable.
-    float  skyOcc  = lerp(lerp(0.25f, 0.32f, nightT), 1.00f, overheadVis);
-    float  wallOcc = lerp(lerp(0.40f, 0.50f, nightT), 1.00f, overheadVis);
-    float  gndOcc  = lerp(lerp(0.35f, 0.46f, nightT), 1.00f, overheadVis);
+    // Natural sky-lit outdoor shadow depth & balanced diffuse-to-specular ratio on
+    // shaded walls, trees, and vertical car panels (avoiding crushed shadows or
+    // washed-out car paint) while keeping overhangs and nights grounded.
+    float  skyOcc  = lerp(lerp(0.42f, 0.36f, nightT), 1.00f, overheadVis);
+    float  wallOcc = lerp(lerp(0.58f, 0.54f, nightT), 1.00f, overheadVis);
+    float  gndOcc  = lerp(lerp(0.52f, 0.50f, nightT), 1.00f, overheadVis);
 
     float  upSky   = smoothstep(0.0f, 0.85f, shDir.z);
     float  dnGnd   = smoothstep(0.0f, 0.75f, -shDir.z) * (isSkin ? 0.72f : 1.0f);
 
-    float3 gndRgb  = float3(0.40f, 0.37f, 0.33f) * lerp(1.0f, saturate(hfTint * 1.12f), 0.42f);
-    gndRgb        *= lerp(1.0f, 0.90f, nightT) * gndOcc;
-    float3 wallRgb = lerp(float3(0.52f, 0.51f, 0.51f), todSky * 0.62f, 0.24f) * lerp(1.0f, 1.12f, nightT) * wallOcc;
-    float3 skyRgb  = lerp(float3(0.62f, 0.70f, 0.83f), todSky * 0.72f, 0.58f) * lerp(1.0f, 1.08f, nightT) * skyOcc;
+    float3 gndRgb  = float3(0.60f, 0.57f, 0.52f) * lerp(1.0f, saturate(hfTint * 1.12f), 0.42f);
+    gndRgb        *= lerp(1.0f, 0.74f, nightT) * gndOcc;
+    float3 wallRgb = lerp(float3(0.76f, 0.76f, 0.77f), todSky * 0.84f, 0.24f) * lerp(1.0f, 0.92f, nightT) * wallOcc;
+    float3 skyRgb  = lerp(float3(0.84f, 0.90f, 0.98f), todSky * 0.94f, 0.58f) * lerp(1.0f, 0.96f, nightT) * skyOcc;
     float3 hemiRgb = lerp(lerp(wallRgb, skyRgb, upSky), gndRgb, dnGnd);
 
     float  sunSide = saturate(0.5f + 0.5f * dot(shDir, domDir));
     float3 warmSun = lerp(float3(1.05f, 1.00f, 0.93f), float3(1.14f, 0.98f, 0.82f), goldenT);
-    float3 coolSky = lerp(float3(0.91f, 0.97f, 1.07f), float3(0.83f, 0.93f, 1.14f), goldenT);
+    float3 coolSky = lerp(float3(0.92f, 0.97f, 1.07f), float3(0.84f, 0.93f, 1.14f), goldenT);
     float3 dirTint = lerp(1.0f, lerp(coolSky, warmSun, sunSide), domStr * 0.68f);
 
-    float  aoShape = pow(max(saturate(aoRaw), 1e-4f), lerp(1.15f, 1.02f, nightT));
-    float  aoOut   = lerp(lerp(0.16f, 0.18f, nightT), 1.00f, aoShape);
+    float  aoOut   = lerp(lerp(0.26f, 0.22f, nightT), 1.00f, saturate(aoRaw));
     float3 mbRho   = useSssAlbedo
         ? clamp(sssAlbedo, 0.18f, 0.82f)
-        : lerp(float3(0.44f, 0.42f, 0.38f), saturate(hfTint), 0.38f);
+        : lerp(float3(0.50f, 0.48f, 0.44f), saturate(hfTint), 0.40f);
     float3 aoRgb   = no_rt_multibounce_ao(aoOut, mbRho);
 
     float3 result  = diffIrr * (hemiRgb * dirTint * aoRgb);
@@ -220,7 +220,7 @@ float3 no_rt_eval_specular_ibl(
 
     float  rDotDom   = saturate(dot(R, domDir));
     float  sunGlint  = (rDotDom > 1e-4f)
-        ? (pow(rDotDom, lerp(10.0f, 72.0f, gloss2)) * (gloss2 * domStr * overheadVis) * 0.55f)
+        ? (pow(rDotDom, lerp(10.0f, 72.0f, gloss2)) * (gloss2 * domStr * overheadVis) * 0.78f)
         : 0.0f;
 
     float3 dirRefl   = lerp(skyChroma, specRatio, 0.55f) * lerp(0.42f, 1.00f, overheadVis);

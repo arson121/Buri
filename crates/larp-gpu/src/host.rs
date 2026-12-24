@@ -2183,6 +2183,11 @@ pub(crate) fn offline_host() -> Result<&'static Host, &'static str> {
     host_for(HostUse::ShaderPreparation)
 }
 
+/// The already-created host GPU, without triggering device initialization or re-entering `host_for`.
+pub(crate) fn existing_host() -> Option<&'static Host> {
+    HOST.get().and_then(|r| r.as_ref().ok())
+}
+
 /// The host GPU, created on first use. Optional hooks can probe this.
 pub(crate) fn host() -> Option<&'static Host> {
     host_for(HostUse::Gameplay).ok()
@@ -2196,6 +2201,7 @@ pub fn require_gameplay_device() -> Result<(), &'static str> {
     PREWARMED.call_once(|| {
         crate::query::prewarm(8);
         crate::detile_gpu::prewarm();
+        crate::idlefree::ensure_started();
     });
     Ok(())
 }
@@ -3786,6 +3792,8 @@ struct Chunk {
     /// In a GPU upload heap ([`SCRATCH_ON_CARD`]): the card may copy into it
     /// ([`fill_late`]); an upload heap's buffer may only be read.
     card: bool,
+    /// Timestamp & GPU fence snapshot when returned to [`SPARE`] for [`crate::idlefree`].
+    given: crate::idlefree::Stamp,
 }
 
 // SAFETY: a D3D12 resource (free-threaded) and its persistent mapping,
@@ -4063,6 +4071,31 @@ impl<T> Spare<T> {
             }
         }
     }
+
+    /// Removes the oldest chunks from each stack while `may_go` returns true.
+    fn take_idle(&mut self, may_go: impl Fn(&T) -> bool) -> Vec<(T, u64)> {
+        let mut out = Vec::new();
+        for (stack, size) in [(&mut self.first, SCRATCH_FIRST), (&mut self.full, SCRATCH_CHUNK)] {
+            let n = stack.iter().take_while(|c| may_go(c)).count();
+            out.extend(stack.drain(..n).map(|c| (c, size)));
+            self.bytes -= n as u64 * size;
+        }
+        out
+    }
+}
+
+/// Removes idle list-scratch chunks from [`SPARE`] whose stamp satisfies `may_go`
+/// so [`crate::idlefree`] can drop COM objects outside the pool lock.
+pub(crate) fn take_idle_scratch(may_go: &dyn Fn(&crate::idlefree::Stamp) -> bool) -> (u64, u64, Box<dyn Send>) {
+    let taken = SPARE.lock().unwrap_or_else(|e| e.into_inner()).take_idle(|c| may_go(&c.given));
+    let (count, bytes) = (taken.len() as u64, taken.iter().map(|c| c.1).sum::<u64>());
+    if count != 0 {
+        ALIVE[3].fetch_sub(count, Ordering::Relaxed);
+        ALIVE[4].fetch_sub(bytes, Ordering::Relaxed);
+        ALIVE[1].fetch_sub(count, Ordering::Relaxed);
+        ALIVE[2].fetch_sub(bytes, Ordering::Relaxed);
+    }
+    (count, bytes, Box::new(taken))
 }
 
 /// Scratch chunks no list holds.
@@ -4094,6 +4127,7 @@ fn take_chunk(host: &Host, size: u64) -> Option<Chunk> {
         data: data as usize,
         gpu,
         card,
+        given: crate::idlefree::Stamp::default(),
     })
 }
 
@@ -4102,6 +4136,12 @@ fn take_chunk(host: &Host, size: u64) -> Option<Chunk> {
 /// without the pool.
 fn give_chunks(chunks: &mut Vec<(Chunk, u64)>) {
     if !chunks.is_empty() {
+        if crate::idlefree::on() {
+            let stamp = crate::idlefree::stamp();
+            for (chunk, _) in chunks.iter_mut() {
+                chunk.given = stamp;
+            }
+        }
         give_chunks_to(chunks, &SPARE, &ALIVE);
     }
 }
@@ -11926,6 +11966,20 @@ impl Host {
         });
         for (i, list) in runs.iter().enumerate() {
             crate::submitzones::to(crate::submitzones::Place::Steps);
+            // Empty-list submission short path (adapted from VIctory Bogdy V2.7.0,
+            // GPL-3.0): skips deferred/prelude/barrier locks on lists that recorded
+            // no GPU work, no deferred steps, no card notes, and no fence write mark.
+            #[cfg(not(feature = "diagnostics"))]
+            if list.can_short_path(own, fill_waits.as_ref().is_some_and(|w| w.contains_key(&i))) {
+                sendprep::prepared();
+                crate::submitzones::to(crate::submitzones::Place::Preludes);
+                if i == 0 {
+                    crate::cardzones::layers_before(i, queue);
+                }
+                crate::allocators::skipped();
+                list.finish_pending_close();
+                continue;
+            }
             // Fills of this list to be done on the CPU once the flights
             // that write their bytes have landed ([`fill_late`]): waited
             // for here, with no list's steps under way.
@@ -14199,6 +14253,32 @@ impl HostList {
     /// Whether [`HostList::end_at_write`] was said since the list's reset.
     pub(crate) fn ends_at_write(&self) -> bool {
         self.deferred().ends_at_write
+    }
+
+    /// Whether `run_deferred` would do nothing and the list has no bottom-of-pipe write mark.
+    fn steps_free(&self) -> bool {
+        let deferred = self.deferred();
+        deferred.copies.is_empty() && deferred.at_close.is_empty() && !deferred.ends_at_write
+    }
+
+    /// Whether [`Host::submit`] can skip deferred/prelude/barrier work for this empty list.
+    #[cfg(not(feature = "diagnostics"))]
+    fn can_short_path(&self, own: bool, fill_wait: bool) -> bool {
+        let gpu_work = self.gpu_work.load(Ordering::Relaxed);
+        let repeat = self.repeat();
+        let mut facts = EmptyListFacts {
+            gpu_work,
+            steps: false,
+            card_notes: self.has_dirty(DIRTY_CARD_FILLS | DIRTY_CARD_DECLARED | DIRTY_CARD_CLOSED),
+            repeat_sync: repeat.again && repeat.syncs,
+            fill_wait,
+            own,
+        };
+        if !empty_list_short_path(facts) {
+            return false;
+        }
+        facts.steps = !self.steps_free();
+        empty_list_short_path(facts)
     }
 
     /// A mapped upload buffer of `size` bytes, alive until the list is
@@ -16659,12 +16739,27 @@ impl Host {
                         "swap chain: buffers made again for another size or format"
                     );
                     self.log_video_memory("right after the swap chain's buffers were made again");
+                    resize_streak_reset();
                 }
                 Err(e) => {
                     tracing::warn!(error = %e, width, height, "swap chain: not resized");
+                    if let Some((failures, seconds)) = resize_streak_failed(std::time::Instant::now()) {
+                        tracing::error!(
+                            error = %e,
+                            width,
+                            height,
+                            failures,
+                            seconds,
+                            "swap chain: ResizeBuffers failed {failures} times in a row over {seconds} s; ending run cleanly"
+                        );
+                        let hwnd = p.hwnd;
+                        finish_window_loss(presenter, &WINDOW_LOST, || window_gone(hwnd));
+                    }
                     return None;
                 }
             }
+        } else {
+            resize_streak_reset();
         }
         // Select one scene for generation, both warp paths, readbacks and direct
         // presentation. The title keeps its unmodified image and temporal history.
@@ -16726,7 +16821,6 @@ impl Host {
                 list.ResourceBarrier(&[transition(&back, *state, next)]);
                 *state = next;
             };
-            to(&mut state, D3D12_RESOURCE_STATE_COPY_DEST);
             // Experimental native Frame Warp: runs strictly on the HUDless 3D
             // scene before `planes::record` and `overlay::record` composite the
             // HUD/UI unwarped on top.
@@ -16752,24 +16846,47 @@ impl Host {
                 None
             };
             let copy_src = sl_warped.as_ref().or(direct_warped.as_ref()).unwrap_or(texture);
-            let (mut read, mut unread) = crate::barriers::bracket(shown, crate::barriers::ACCESS_COPY_SOURCE);
+            let grade = crate::colour::grade();
+            let grade_scene = grade.is_some()
+                && sl_warped.is_none()
+                && direct_warped.is_none()
+                && !xefg
+                && !read_now
+                && !cfg!(feature = "diagnostics")
+                && (copy_src.GetDesc().Flags.0 & D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE.0) == 0
+                && (!crate::hdr::hdr_active() || format == DXGI_FORMAT_R10G10B10A2_UNORM)
+                && crate::planes::ready(&self.device, format);
+            let scene_access = if grade_scene {
+                crate::barriers::ACCESS_SHADER_RESOURCE
+            } else {
+                crate::barriers::ACCESS_COPY_SOURCE
+            };
+            let (mut read, mut unread) = crate::barriers::bracket(shown, scene_access);
             for plane in &over {
                 let (there, from) = crate::barriers::bracket(plane.0, crate::barriers::ACCESS_SHADER_RESOURCE);
                 read.extend(there);
                 unread.extend(from);
             }
             crate::barriers::record_textures(list, &read);
-            list.CopyResource(&back, copy_src);
-            if let Some(ref w) = sl_warped {
-                copy.hold(Box::new(w.clone()));
-            }
-            if xefg {
-                if let Some(inputs) = crate::xefg::tag(list, texture, D3D12_RESOURCE_STATE_COPY_SOURCE, [width, height]) {
-                    copy.hold(Box::new(inputs));
+            if grade_scene {
+                to(&mut state, D3D12_RESOURCE_STATE_RENDER_TARGET);
+                crate::planes::record_with_grade(self, list, &back, size, format, copy_src, format, false, grade);
+            } else {
+                to(&mut state, D3D12_RESOURCE_STATE_COPY_DEST);
+                list.CopyResource(&back, copy_src);
+                if let Some(ref w) = sl_warped {
+                    copy.hold(Box::new(w.clone()));
+                }
+                if xefg {
+                    if let Some(inputs) = crate::xefg::tag(list, texture, D3D12_RESOURCE_STATE_COPY_SOURCE, [width, height]) {
+                        copy.hold(Box::new(inputs));
+                    }
                 }
             }
             if drawn {
-                to(&mut state, D3D12_RESOURCE_STATE_RENDER_TARGET);
+                if state != D3D12_RESOURCE_STATE_RENDER_TARGET {
+                    to(&mut state, D3D12_RESOURCE_STATE_RENDER_TARGET);
+                }
                 for plane in &over {
                     crate::planes::record(self, list, &back, size, format, &plane.0.texture, plane.1, true);
                 }
@@ -17060,6 +17177,82 @@ fn close_target(hwnd: usize, shown: usize, visible_root: impl FnOnce() -> bool) 
 
 static WINDOW_LOST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// Fence values signalled so far across graphics, compute, and copy queues
+/// (for [`crate::idlefree`]).
+impl Host {
+    pub(crate) fn fence_stamp(&self) -> [u64; 3] {
+        [
+            self.signalled[0].load(Ordering::Acquire),
+            self.signalled[1].load(Ordering::Acquire),
+            self.copy_sent.load(Ordering::Acquire),
+        ]
+    }
+
+    pub(crate) fn fence_completed(&self) -> [u64; 3] {
+        // SAFETY: plain fence queries on live host D3D12 fences.
+        unsafe {
+            [
+                self.fences[0].GetCompletedValue(),
+                self.fences[1].GetCompletedValue(),
+                self.copy_fence.GetCompletedValue(),
+            ]
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct EmptyListFacts {
+    gpu_work: u8,
+    steps: bool,
+    card_notes: bool,
+    repeat_sync: bool,
+    fill_wait: bool,
+    own: bool,
+}
+
+fn empty_list_short_path(f: EmptyListFacts) -> bool {
+    f.gpu_work == GPU_EMPTY && !f.steps && !f.card_notes && !f.repeat_sync && !f.fill_wait && !f.own
+}
+
+const RESIZE_RETRY_MAX: u32 = 120;
+const RESIZE_RETRY_MIN_SECS: u64 = 10;
+
+#[derive(Default)]
+struct ResizeStreak {
+    failures: u32,
+    since: Option<std::time::Instant>,
+}
+
+impl ResizeStreak {
+    fn reset(&mut self) {
+        self.failures = 0;
+        self.since = None;
+    }
+
+    fn record_failure(&mut self, now: std::time::Instant, limit: u32) -> Option<(u32, u64)> {
+        if limit == 0 {
+            return None;
+        }
+        let since = *self.since.get_or_insert(now);
+        self.failures = self.failures.saturating_add(1);
+        let secs = now.saturating_duration_since(since).as_secs();
+        (self.failures >= limit && secs >= RESIZE_RETRY_MIN_SECS).then_some((self.failures, secs))
+    }
+}
+
+static RESIZE_STREAK: Mutex<ResizeStreak> = Mutex::new(ResizeStreak { failures: 0, since: None });
+
+fn resize_streak_reset() {
+    let mut s = RESIZE_STREAK.lock().unwrap_or_else(|e| e.into_inner());
+    if s.failures != 0 {
+        s.reset();
+    }
+}
+
+fn resize_streak_failed(now: std::time::Instant) -> Option<(u32, u64)> {
+    RESIZE_STREAK.lock().unwrap_or_else(|e| e.into_inner()).record_failure(now, RESIZE_RETRY_MAX)
+}
+
 // Publish the lost state while present is serialized, then release the
 // presenter before entering lifecycle code that might need GPU locks.
 fn finish_window_loss<T>(
@@ -17110,6 +17303,45 @@ mod window_close_tests {
         assert!(!is_close_message(WM_SYSCOMMAND, SC_KEYMENU as usize));
         assert!(!is_close_message(WM_KEYDOWN, SC_CLOSE as usize));
         assert!(!is_close_message(WM_NCDESTROY, 0));
+    }
+
+    #[test]
+    fn empty_list_short_path_requires_every_guard_clear() {
+        let clean = EmptyListFacts {
+            gpu_work: GPU_EMPTY,
+            steps: false,
+            card_notes: false,
+            repeat_sync: false,
+            fill_wait: false,
+            own: false,
+        };
+        assert!(empty_list_short_path(clean));
+        assert!(!empty_list_short_path(EmptyListFacts { gpu_work: GPU_BARRIERS, ..clean }));
+        assert!(!empty_list_short_path(EmptyListFacts { gpu_work: GPU_COMMANDS, ..clean }));
+        assert!(!empty_list_short_path(EmptyListFacts { gpu_work: GPU_TWIN_SYNCED, ..clean }));
+        assert!(!empty_list_short_path(EmptyListFacts { steps: true, ..clean }));
+        assert!(!empty_list_short_path(EmptyListFacts { card_notes: true, ..clean }));
+        assert!(!empty_list_short_path(EmptyListFacts { repeat_sync: true, ..clean }));
+        assert!(!empty_list_short_path(EmptyListFacts { fill_wait: true, ..clean }));
+        assert!(!empty_list_short_path(EmptyListFacts { own: true, ..clean }));
+    }
+
+    #[test]
+    fn resize_streak_requires_both_count_and_elapsed_time_and_resets() {
+        let t0 = std::time::Instant::now();
+        let mut s = ResizeStreak::default();
+        // Even 120 rapid failures within 1 second do not trip the guard.
+        for _ in 0..120 {
+            assert_eq!(s.record_failure(t0 + std::time::Duration::from_secs(1), 120), None);
+        }
+        // Once >= 10 s have passed since the first failure (t0 + 1s), trips cleanly.
+        assert_eq!(
+            s.record_failure(t0 + std::time::Duration::from_secs(11), 120),
+            Some((121, 10))
+        );
+        // Reset clears the streak.
+        s.reset();
+        assert_eq!(s.record_failure(t0 + std::time::Duration::from_secs(20), 120), None);
     }
 }
 

@@ -34,6 +34,9 @@ rem Clear stale per-session tuning overrides so Buri defaults apply cleanly.
 set "LARP_CARD_TIMES="
 set "LARP_SHADER_REPLACE="
 set "LARP_NEAR_THIN_OVER_BUDGET="
+set "LARP_NV_RESIDENCY_PRIORITY="
+set "LARP_NV_PSO_LEAN=1"
+set "LARP_MIP_BIAS=auto-soft"
 if exist "%BURI_DIR%\shader-profiles.txt" (
     set "LARP_SHADER_PROFILES=@%BURI_DIR%\shader-profiles.txt"
 )

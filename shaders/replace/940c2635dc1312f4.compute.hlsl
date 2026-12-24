@@ -927,7 +927,7 @@ void main(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID)
             float t = saturate(mad(skyCircle.z, dist2D, -skyCircle.w) / (1.0f - skyCircle.w));
             radialFade = mad(t * t, mad(-2.0f, t, 3.0f), 9.99999975e-05f);
         }
-        diffIrr = mad(skyContrib, radialFade * 0.78f, diffIrr);
+        diffIrr = mad(skyContrib, radialFade, diffIrr);
     }
 
     float3 noRtSpecPreExp = no_rt_eval_specular_ibl(

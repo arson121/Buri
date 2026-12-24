@@ -102,7 +102,6 @@ pub(super) const MANAGED_LARP_ENV_KEYS: &[&str] = &[
     "LARP_DS_HAPTICS",
     "LARP_DS_TRIGGER_STRENGTH",
     "LARP_DS_LIGHTBAR",
-    "LARP_MIP_BIAS",
     "LARP_KEPT_MIPS_MB",
     "LARP_DSTORAGE_CACHE_GB",
 ];
@@ -461,6 +460,9 @@ fn build_for_adapter(
             child.env("LARP_MODS_DIR", dir);
         }
     }
+    // Texture mip LOD bias: set only when `mipBias` is explicitly configured in
+    // launcher-config.json. Unmanaged so a user or launch script override (such as
+    // `LARP_MIP_BIAS=auto-soft`) passes through when unset.
     if let Some(bias) = launch.mip_bias {
         child.env("LARP_MIP_BIAS", bias.to_string());
     }

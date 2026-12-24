@@ -119,6 +119,7 @@ impl<J: Send + 'static> Workers<J> {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
         }
+        crate::modules::waits::note_audio_thread();
         match self {
             Self::Plain(q) => sender(q, stream).send(job).map_err(|e| e.0),
             Self::Timed(q) => {

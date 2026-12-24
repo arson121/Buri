@@ -1045,6 +1045,7 @@ enum Registration {
     Provider(Provider),
     Background(Provider),
     HostStatus,
+    HostPayload(Provider),
 }
 
 fn register(
@@ -1084,6 +1085,11 @@ fn register(
             let queue = state.queue.as_ref().ok_or(E_INVALIDARG)?;
             state.work = Some(queue.accounting.try_acquire_work().ok_or(E_ABORT)?);
             noop
+        }
+        Registration::HostPayload(provider) => {
+            let queue = state.queue.as_ref().ok_or(E_INVALIDARG)?;
+            state.work = Some(queue.accounting.try_acquire_work().ok_or(E_ABORT)?);
+            provider
         }
     };
     let call = Arc::new(Call {
@@ -1128,6 +1134,62 @@ pub(super) fn pending_status(
         if completion.routine.is_none() {
             // No completion port to submit to. Only termination might need
             // a worker, so ordinary status-only saves stay allocation-free here.
+            return completion.work.as_mut()?.release();
+        }
+        Some(Box::new(move || completion.deliver()))
+    })
+}
+
+/// Capture the exact call at registration for a payload-returning host
+/// operation (adapted from VIctory Bogdy V2.7.0, GPL-3.0).
+pub(super) fn pending_bytes(
+    block: *mut AsyncBlock,
+    identity: *const c_void,
+) -> Result<impl FnOnce(Result<Vec<u8>, HRESULT>) -> Option<Background> + Send + 'static, HRESULT> {
+    extern "system" fn bytes_provider(op: u32, data: *const ProviderData) -> HRESULT {
+        // SAFETY: the runtime passes valid provider data for this operation.
+        let data = unsafe { &*data };
+        let state = data.context.cast::<Mutex<Vec<u8>>>();
+        match op {
+            // SAFETY: cleanup consumes the provider's Arc::into_raw reference once.
+            OP_CLEANUP => drop(unsafe { Arc::from_raw(state) }),
+            // SAFETY: the provider owns its reference until result retrieval
+            // finishes, and the runtime checked the buffer's size.
+            OP_GET_RESULT => unsafe {
+                let bytes = lock(&*state);
+                data.buffer.cast::<u8>().copy_from(bytes.as_ptr(), bytes.len());
+            },
+            _ => {}
+        }
+        S_OK
+    }
+
+    let bytes: Arc<Mutex<Vec<u8>>> = Arc::default();
+    let context = Arc::into_raw(Arc::clone(&bytes));
+    let call = match register(
+        block,
+        context.cast_mut().cast(),
+        identity,
+        Registration::HostPayload(bytes_provider),
+    ) {
+        Ok(call) => call,
+        Err(hr) => {
+            // SAFETY: registration failed, so no provider cleanup will run.
+            drop(unsafe { Arc::from_raw(context) });
+            return Err(hr);
+        }
+    };
+    Ok(move |result: Result<Vec<u8>, HRESULT>| -> Option<Background> {
+        let (hr, len) = match result {
+            Ok(data) => {
+                let len = data.len();
+                *lock(&bytes) = data;
+                (S_OK, len)
+            }
+            Err(hr) => (hr, 0),
+        };
+        let mut completion = publish_call(&call, hr, len)?;
+        if completion.routine.is_none() {
             return completion.work.as_mut()?.release();
         }
         Some(Box::new(move || completion.deliver()))

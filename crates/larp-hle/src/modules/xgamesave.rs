@@ -425,6 +425,7 @@ impl Provider {
         Ok(Provider { root })
     }
 
+    #[cfg(test)]
     fn remaining(&self) -> u64 {
         let _saves = saves_lock();
         remaining(&self.root)
@@ -1047,8 +1048,13 @@ fn quarantine_legacy(root: &Path, name: &str, dir: &Path) -> std::io::Result<()>
 }
 
 /// Deletes a container: renamed away (one step), then removed.
+#[cfg(test)]
 fn delete(root: &Path, name: &str) -> HRESULT {
     let _saves = saves_lock();
+    delete_unlocked(root, name)
+}
+
+fn delete_unlocked(root: &Path, name: &str) -> HRESULT {
     let dir = container_dir(root, name);
     let committed = match current_named(&dir, name) {
         Ok(version) => version.is_some(),
@@ -1102,6 +1108,10 @@ fn read_payload(path: &Path, expected: u64) -> Result<Vec<u8>, HRESULT> {
 /// Reads the named blobs (all of them for `None`) of a container.
 fn read(c: &Container, names: Option<Vec<String>>) -> Result<Vec<(String, Vec<u8>)>, HRESULT> {
     let _saves = saves_lock();
+    read_unlocked(c, names)
+}
+
+fn read_unlocked(c: &Container, names: Option<Vec<String>>) -> Result<Vec<(String, Vec<u8>)>, HRESULT> {
     let version = current_named(&c.dir, &c.name)
         .map_err(|e| io_error!("load_read_base", e))?
         .ok_or(BLOB_NOT_FOUND)?;
@@ -1274,10 +1284,14 @@ extern "system" fn quota_async(
     provider: *const Provider,
     block: *mut AsyncBlock,
 ) -> HRESULT {
-    let result = get(provider)
-        .ok_or(E_INVALIDARG)
-        .map(|p| xasync::bytes(p.remaining() as i64));
-    xasync::finished_with(block, (&raw const QUOTA_CALL).cast(), result)
+    let identity = (&raw const QUOTA_CALL).cast();
+    let Some(root) = get(provider).map(|p| p.root.clone()) else {
+        return xasync::finished_with(block, identity, Err(E_INVALIDARG));
+    };
+    SAVES.schedule(
+        || xasync::pending_bytes(block, identity),
+        move |_turn| Ok(xasync::bytes(remaining(&root) as i64)),
+    )
 }
 extern "system" fn quota_result(_: This, block: *mut AsyncBlock, out: *mut i64) -> HRESULT {
     xasync::result(block, (&raw const QUOTA_CALL).cast(), out)
@@ -1289,12 +1303,16 @@ extern "system" fn delete_async(
     name: *const c_char,
     block: *mut AsyncBlock,
 ) -> HRESULT {
-    let hr = match (get(provider), text(name)) {
-        (Some(p), Some(name)) if valid_container(&name) => delete(&p.root, &name),
-        (Some(_), Some(_)) => INVALID_CONTAINER_NAME,
-        _ => E_INVALIDARG,
+    let identity = (&raw const DELETE).cast();
+    let (root, name) = match (get(provider), text(name)) {
+        (Some(p), Some(name)) if valid_container(&name) => (p.root.clone(), name),
+        (Some(_), Some(_)) => return xasync::finished(block, identity, INVALID_CONTAINER_NAME),
+        _ => return xasync::finished(block, identity, E_INVALIDARG),
     };
-    xasync::finished(block, (&raw const DELETE).cast(), hr)
+    SAVES.schedule(
+        || xasync::pending_status(block, identity),
+        move |_turn| delete_unlocked(&root, &name),
+    )
 }
 extern "system" fn delete_result(_: This, block: *mut AsyncBlock) -> HRESULT {
     let none = std::ptr::null_mut();
@@ -1438,8 +1456,8 @@ extern "system" fn read_blobs(
     put(count, blobs.len() as u32)
 }
 
-/// Read at once; the result holds the layout with pointers relative to the
-/// title's buffer, fixed up when the title takes it.
+/// Schedules the container read on the FIFO save worker so async reads never
+/// stall the game thread behind an in-flight autosave commit.
 extern "system" fn read_async(
     _: This,
     container: *const Container,
@@ -1447,11 +1465,19 @@ extern "system" fn read_async(
     count: u32,
     block: *mut AsyncBlock,
 ) -> HRESULT {
-    let result = match get(container) {
-        Some(c) => read(c, names(blob_names, count)).and_then(|blobs| layout(&blobs, 0)),
-        None => Err(E_INVALIDARG),
+    let identity = (&raw const READ).cast();
+    let Some(c) = get(container) else {
+        return xasync::finished_with(block, identity, Err(E_INVALIDARG));
     };
-    xasync::finished_with(block, (&raw const READ).cast(), result)
+    let container = Container {
+        name: c.name.clone(),
+        dir: c.dir.clone(),
+    };
+    let wanted = names(blob_names, count);
+    SAVES.schedule(
+        || xasync::pending_bytes(block, identity),
+        move |_turn| read_unlocked(&container, wanted).and_then(|blobs| layout(&blobs, 0)),
+    )
 }
 extern "system" fn read_result(
     _: This,

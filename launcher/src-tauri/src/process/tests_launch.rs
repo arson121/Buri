@@ -805,8 +805,8 @@ fn mfg_unlocker_auto_resolves_and_requires_streamline() {
         ("ada", "4x", true),
         ("ampere", "2x", true),
         ("turing", "4x", true),
-        ("ampere", "off", false),
-        ("turing", "default", false),
+        ("ampere", "off", true),
+        ("turing", "default", true),
         ("ada", "off", false),
         ("blackwell", "off", false),
         ("unknown", "2x", false),
@@ -819,7 +819,8 @@ fn mfg_unlocker_auto_resolves_and_requires_streamline() {
     }
     assert_eq!(resolve(&launch, false, Some("ampere"), "dlss", "2x"), None);
     assert_eq!(resolve(&launch, true, None, "dlss", "2x"), None);
-    assert_eq!(resolve(&launch, true, Some("ampere"), "fsr", "2x"), None);
+    assert_eq!(resolve(&launch, true, Some("ampere"), "fsr", "2x"), Some(mfg.clone()));
+    assert_eq!(resolve(&launch, true, Some("turing"), "fsr", "off"), Some(mfg.clone()));
     assert_eq!(resolve(&launch, true, Some("ampere"), "xess", "2x"), None);
     assert_eq!(resolve(&launch, true, Some("ada"), "fsr", "4x"), None);
 
@@ -842,6 +843,7 @@ const OPTIONAL_OVERRIDES: &[&str] = &[
     "LARP_D3D12_DRED",
     "LARP_DUALSENSE",
     "LARP_DS_SDL",
+    "LARP_MIP_BIAS",
 ];
 
 /// Every `"LARP_*"` key literal in `prepare_command`'s source, so a key added there later
@@ -1047,6 +1049,7 @@ fn unmanaged_larp_overrides_pass_through() {
         "LARP_NO_MODS",
         "LARP_WARP",
         "LARP_D3D12_DRED",
+        "LARP_MIP_BIAS",
     ] {
         assert!(
             !is_managed_larp_env(key),

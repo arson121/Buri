@@ -1,8 +1,24 @@
 # Changelog
 
-## 0.9.1 - Buri (GTX 16-Series / 6 GB VRAM & Non-DXR Edition)
+## 0.9.1 - Buri v0.2.0 (GTX 16-Series / 6 GB VRAM & Non-DXR Edition)
 
-### Non-DXR / GTX 16-Series Lighting, Reflections & Shadows
+### What's New in Buri v0.2.0
+- **NVIDIA `16x16` Blocky Shadow Root-Cause Fix (`Cache: FULL`):**
+  - Ported upstream `larpcity/larp` PR `#4426` (`aptenstudio`): adds `ROUNDED_POINT_SAMPLES` for `cascadeshadows_processing:CS_MinMaxGenerateMipMaps` (`0x52a86f2c41d1882b`) so levels 4–7 of the sun-shadow min/max pyramid nudge rounding point samples by `+1/512` texel instead of truncating one texel up and left on NVIDIA, permanently fixing dark `16x16` shadow blocks on sunlit walls, ramps, pillars, and windows.
+  - Restored `NO_RT_DEFAULTS` in `settings.rs` so non-DXR GPUs automatically lower default RT/soft/screen-space shadow passes and cap directional shadow maps at `high` (fixing shadow artifacts while saving VRAM and FPS).
+- **Natural-Light World Colour Filter & Specular Polish (PengVIn + `no-rt`):**
+  - Ported PengVIn's natural-light colour filter (`colour.rs` / `planes.rs`) running strictly on the 3D world plane before HUD composition (SDR & HDR10, ~0 ms cost; disable with `LARP_COLOUR_FILTER=0` or customize via `colour.toml`).
+  - Polished outdoor `no-rt` specular reflections (deeper ground tint, cleaner horizon glow, stronger glossy gain & sun glint) and extended `191ecaed` contact-shadow tail range from `22 m` to `48 m` to eliminate mid-range contact-shadow pop-in.
+  - Daylight phone exposure fix without washing out ATM screens (PR `#1` by `arson121`).
+- **Performance, Stability & 6 GB VRAM Wins (VIctory Bogdy + PengVIn + Profiles):**
+  - Ported VIctory Bogdy V2.7.0 runtime fixes: idle scratch/allocator reclamation (`idlefree.rs`), high-resolution `Sleep(1..=2)` timer with audio-thread exclusion, empty command-list submit short-path, async `XGameSave` FIFO worker, DirectStorage `catch_unwind` isolation, suspend/resume `cardwait` stopwatch tolerance, stuck `ResizeBuffers` cap, NVIDIA lean PSO preload (`LARP_NV_PSO_LEAN=1`, enabled in `Play-Buri.bat`, ~300 MB `"Other"` VRAM saved), and opt-in NVIDIA texture residency priority (`LARP_NV_RESIDENCY_PRIORITY=1`).
+  - Ported PengVIn's `xmem.rs` 9-minute small-texture `2 MiB` page leak fix, double-precision near-detail frustum culling (`cull_area.rs`), and in-place streaming bit/prefetch rewrites (`tupdate.rs`).
+  - Added 13 additional GTX 1660 SUPER `LoopOnlyDescWide` profiles to `shader-profiles.txt`.
+- **Launcher Fixes:**
+  - Let `LARP_MIP_BIAS` pass through when `mipBias` is unset in `launcher-config.json`, enabling `LARP_MIP_BIAS=auto-soft` in `Play-Buri.bat` for sharper upscaled road/world textures at ~0 FPS cost.
+  - Kept `MFGUnlocker` enabled on Turing/Ampere when in-game Frame Generation is `off`/`fsr` (restoring OptiScaler 3x/4x workflows).
+
+### Non-DXR / GTX 16-Series Lighting, Reflections & Shadows (v0.1.0 Base)
 - **Hybrid Indoor SSGI (`no_rt_ssr`):** Native `R32_UINT` packed diffuse GI UAV + 6-ray cosine hemisphere bounce + `1x1` Room-Bounce temporal EMA over a `0.45 MB` L2-resident HDR capture for natural window/door/lamp bounce light indoors without flat ambient washout.
 - **Unclipped Daytime Highlights & Balanced Outdoor Contrast:** Removed the absolute `8.0` linear HDR highlight ceiling in the firefly suppressor (switching to relative-only spike clamping) and tuned outdoor daytime sky/ground bounce to eliminate washed-out pastel daylight.
 - **Smooth 12-Tap Hardware-PCF PCSS Shadows (`191ecaed`):** Lazy hardware PCF on penumbra tiles, smooth grazing-angle terminator bias, and distant contact-shadow culling to remove shadow boiling/speckle while cutting GPU frame time.

@@ -549,10 +549,10 @@ void main(uint3 dtid : SV_DispatchThreadID)
             bool   hasHint  = (dot(skyHint, LUMA_WEIGHTS) > 0.05f);
             float3 skyTint  = hasHint ? skyHint : float3(0.88f, 0.98f, 1.14f);
             float3 horzTint = lerp(float3(0.98f, 0.92f, 0.84f), skyTint * 0.98f, 0.52f);
-            float3 gndTint  = float3(0.24f, 0.23f, 0.22f);
+            float3 gndTint  = float3(0.18f, 0.17f, 0.16f);
             envDir   = lerp(lerp(horzTint, skyTint, upBand), gndTint, dnBand);
-            envDir  += horzTint * (0.30f * horzGlow);
-            specGain = lerp(0.62f, 0.96f, gloss);
+            envDir  += horzTint * (0.36f * horzGlow);
+            specGain = lerp(0.62f, 1.16f, gloss);
         }
 
         // Pure incident radiance (no double-Fresnel; deferred lighting already applies GGX Fresnel).
@@ -561,7 +561,7 @@ void main(uint3 dtid : SV_DispatchThreadID)
 
         float diffLuma = dot(max(diffFinal, 0.0f), LUMA_WEIGHTS);
         float specLuma = dot(max(noRtSpec, 0.0f), LUMA_WEIGHTS);
-        float maxSpec  = max(diffLuma * select(isInterior, 1.05f, 2.25f), 0.002f);
+        float maxSpec  = max(diffLuma * select(isInterior, 1.05f, 2.50f), 0.002f);
         if (specLuma > maxSpec)
         {
             noRtSpec *= (maxSpec / specLuma);

@@ -127,7 +127,7 @@ fn lock(pooled: &Pooled) -> std::sync::MutexGuard<'_, State> {
 pub(crate) fn trim_idle() {
     let over_target = crate::cardmem::figures().is_some_and(|f| f.used >= f.target());
     let caps = idle_caps(over_target);
-    let dropped: Vec<Arc<Pooled>> = {
+    let dropped: Vec<(Arc<Pooled>, crate::idlefree::Stamp)> = {
         let mut free = FREE.lock().unwrap_or_else(|e| e.into_inner());
         let mut excess = Vec::new();
         for (kind, cap) in caps.into_iter().enumerate() {
@@ -146,8 +146,23 @@ fn idle_caps(over_target: bool) -> [usize; 3] {
     if over_target { [8, 4, 4] } else { [16, 8, 8] }
 }
 
-/// Allocators reset, with no list recorded from them, by kind.
-static FREE: Mutex<[Vec<Arc<Pooled>>; 3]> = Mutex::new([Vec::new(), Vec::new(), Vec::new()]);
+/// Allocators reset, with no list recorded from them, by kind, paired with
+/// their return stamp for [`crate::idlefree`].
+static FREE: Mutex<[Vec<(Arc<Pooled>, crate::idlefree::Stamp)>; 3]> =
+    Mutex::new([Vec::new(), Vec::new(), Vec::new()]);
+
+/// Removes reset allocators kept longest whose stamp satisfies `may_go` so
+/// the caller can drop COM objects outside the pool lock.
+pub(crate) fn take_idle(may_go: &dyn Fn(&crate::idlefree::Stamp) -> bool) -> (u64, Box<dyn Send>) {
+    let mut out = Vec::new();
+    let mut free = FREE.lock().unwrap_or_else(|e| e.into_inner());
+    for stack in free.iter_mut() {
+        let n = stack.iter().take_while(|(_, s)| may_go(s)).count();
+        out.extend(stack.drain(..n).map(|(p, _)| p));
+    }
+    let count = out.len() as u64;
+    (count, Box::new(out))
+}
 
 /// About fifteen seconds for an allocator reset every frame at 40 FPS.
 const RETIRE_AFTER_WINE: u32 = 600;
@@ -216,7 +231,12 @@ fn free(pooled: Arc<Pooled>) {
     }
     COUNTS[RESET].fetch_add(1, Relaxed);
     let kind = pooled.kind;
-    FREE.lock().unwrap_or_else(|e| e.into_inner())[kind].push(pooled);
+    let kept = if crate::idlefree::on() {
+        crate::idlefree::stamp()
+    } else {
+        crate::idlefree::Stamp::default()
+    };
+    FREE.lock().unwrap_or_else(|e| e.into_inner())[kind].push((pooled, kept));
 }
 
 /// A thread's allocators for the frame, by kind.
@@ -363,7 +383,7 @@ fn claim(pooled: &Pooled, frame: u64) -> bool {
 /// A reset allocator of `kind`, kept or made, taken by a thread (`taken`)
 /// or by one list alone.
 fn take(kind: usize, taken: bool) -> windows::core::Result<Arc<Pooled>> {
-    let kept = FREE.lock().unwrap_or_else(|e| e.into_inner())[kind].pop();
+    let kept = FREE.lock().unwrap_or_else(|e| e.into_inner())[kind].pop().map(|(p, _)| p);
     let pooled = match kept {
         Some(p) => p,
         None => {

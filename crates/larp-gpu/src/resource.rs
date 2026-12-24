@@ -2677,7 +2677,10 @@ fn host_texture(
             if !pooled.get() {
                 match own_heap.take() {
                     Some(h) => crate::hostmem::heap(crate::hostmem::Pool::Textures, &h),
-                    None => crate::hostmem::committed(crate::hostmem::Pool::Textures, &heap, &t),
+                    None => {
+                        crate::hostmem::committed(crate::hostmem::Pool::Textures, &heap, &t);
+                        crate::residency::prioritize_texture(&host.device, &t, d.flags);
+                    }
                 }
             }
             name(&t, !casts.is_empty());

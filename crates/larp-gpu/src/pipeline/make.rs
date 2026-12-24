@@ -107,7 +107,7 @@ fn parse_preload_no_depth_mode(val: Option<&str>, on_wine: bool) -> PreloadNoDep
 fn preload_no_depth_mode() -> PreloadNoDepthMode {
     static MODE: OnceLock<PreloadNoDepthMode> = OnceLock::new();
     *MODE.get_or_init(|| {
-        let env = std::env::var("LARP_PRELOAD_NO_DEPTH").ok();
+        let env = crate::nvlean::env("LARP_PRELOAD_NO_DEPTH", "drawn");
         let mode = parse_preload_no_depth_mode(env.as_deref(), crate::host::on_wine());
         tracing::info!(?mode, "pipelines: graphics_no_depth startup preload mode");
         mode
@@ -299,6 +299,9 @@ pub(crate) fn drawn_preload_floor() -> Option<u64> {
 }
 
 fn preload_allowed_for(tier: u8) -> bool {
+    if !crate::nvlean::admits(KEPT_PRELOADED.load(Ordering::Relaxed)) {
+        return false;
+    }
     let Some(floor) = preload_floor_for(preload_no_depth_mode(), tier) else {
         return false;
     };

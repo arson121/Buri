@@ -109,7 +109,7 @@ fn dxc() -> PathBuf {
 
 const PLAIN: &[&str] = &[];
 const NO_INLINE_RT: &[&str] = &["-DLARP_NO_INLINE_RT=1", "-DRaytracingAccelerationStructure=ByteAddressBuffer"];
-const NO_RT_LIGHTING: &[&str] = &["-DNO_RT_LIGHTING=1"];
+const NO_RT_LIGHTING: &[&str] = &["-DNO_RT_LIGHTING=1", "-DNO_TILE_MASK=1"];
 
 fn has_no_rt_lighting_variant(name: &str) -> bool {
     matches!(

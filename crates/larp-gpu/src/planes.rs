@@ -33,6 +33,14 @@ SamplerState stretch : register(s0);
 cbuffer Params : register(b0) {
     float paper_white_nits;
     uint flags;
+    float grade_r;
+    float grade_g;
+    float grade_b;
+    float grade_highlights;
+    float grade_saturation;
+    float grade_vibrance;
+    float grade_contrast;
+    uint pad0;
 };
 struct Corner {
     float4 at : SV_Position;
@@ -46,11 +54,69 @@ Corner corner(uint i : SV_VertexID) {
 }
 float3 linear_to_pq(float3 nits) {
     float3 y = saturate(nits / 10000.0);
-    float3 p = pow(y, 0.1593017578125);
-    return pow((0.8359375 + 18.8515625 * p) / (1.0 + 18.6875 * p), 78.84375);
+    float3 p = pow(max(y, 1e-6), 0.1593017578125);
+    return pow(max((0.8359375 + 18.8515625 * p) / (1.0 + 18.6875 * p), 0.0), 78.84375);
+}
+float3 pq_to_linear(float3 pq) {
+    float3 p = pow(max(saturate(pq), 1e-6), 1.0 / 78.84375);
+    float3 num = max(p - 0.8359375, 0.0);
+    float3 den = max(18.8515625 - 18.6875 * p, 1e-6);
+    return pow(max(num / den, 0.0), 1.0 / 0.1593017578125) * 10000.0;
+}
+float3 srgb_encode(float3 v) {
+    v = saturate(v);
+    float3 lo = v * 12.92;
+    float3 hi = pow(max(v, 1e-6), 1.0 / 2.4) * 1.055 - 0.055;
+    return lerp(lo, hi, step(0.0031308, v));
+}
+float3 srgb_decode(float3 v) {
+    v = saturate(v);
+    float3 lo = v * (1.0 / 12.92);
+    float3 hi = pow(max((v + 0.055) * (1.0 / 1.055), 1e-6), 2.4);
+    return lerp(lo, hi, step(0.04045, v));
+}
+// PengVIn natural-light Colour Filter (GPL-3.0): linear white balance with
+// highlight fade, vibrance, and sRGB contrast S-curve.
+float3 correct_linear(float3 v) {
+    const float3 luma = float3(0.2126, 0.7152, 0.0722);
+    float energy = pow(max(dot(v, luma), 0.0), 1.0 / 2.2);
+    float fade = saturate((energy - 0.6) * 2.5);
+    v *= lerp(float3(1.0, 1.0, 1.0), float3(grade_r, grade_g, grade_b), 1.0 - grade_highlights * fade);
+    float brightest = max(max(v.r, v.g), v.b);
+    float darkest = min(min(v.r, v.g), v.b);
+    float strength = (brightest - darkest) / max(brightest, 1e-6);
+    float factor = grade_saturation * (1.0 + grade_vibrance * (1.0 - strength));
+    float grey = dot(v, luma);
+    float3 encoded = srgb_encode(saturate(grey + (v - grey) * factor));
+    float3 a = pow(max(encoded, 1e-6), grade_contrast);
+    float3 b = pow(max(1.0 - encoded, 1e-6), grade_contrast);
+    return saturate(a / max(a + b, 1e-6));
 }
 float4 texel(Corner c) : SV_Target {
     float4 col = plane.Sample(stretch, c.uv);
+    // flags & 4: PengVIn Colour Filter on the 3D world plane (before HUD)
+    if ((flags & 4u) != 0u) {
+        if ((flags & 1u) != 0u) {
+            float3 nits2020 = pq_to_linear(col.rgb);
+            float3 nits709 = float3(
+                1.6605 * nits2020.r - 0.5876 * nits2020.g - 0.0728 * nits2020.b,
+                -0.1246 * nits2020.r + 1.1329 * nits2020.g - 0.0083 * nits2020.b,
+                -0.0182 * nits2020.r - 0.1006 * nits2020.g + 1.1187 * nits2020.b
+            );
+            float pw = max(paper_white_nits, 80.0);
+            float3 v = max(nits709 / pw, 0.0);
+            float scale = max(max(max(v.r, v.g), v.b), 1.0);
+            float3 graded709 = srgb_decode(correct_linear(v / scale)) * scale * pw;
+            float3 graded2020 = float3(
+                0.6274039 * graded709.r + 0.3292830 * graded709.g + 0.0433131 * graded709.b,
+                0.0690973 * graded709.r + 0.9195404 * graded709.g + 0.0113623 * graded709.b,
+                0.0163914 * graded709.r + 0.0880133 * graded709.g + 0.8955953 * graded709.b
+            );
+            col.rgb = linear_to_pq(max(graded2020, 0.0));
+        } else {
+            col.rgb = correct_linear(srgb_decode(col.rgb));
+        }
+    }
     // flags & 2: SDR UI plane over HDR10 PQ back buffer (un-premultiply before sRGB->PQ, then re-premultiply)
     if ((flags & 2u) != 0u) {
         float alpha = saturate(col.a);
@@ -126,7 +192,7 @@ impl Pass {
                     Constants: D3D12_ROOT_CONSTANTS {
                         ShaderRegister: 0,
                         RegisterSpace: 0,
-                        Num32BitValues: 2,
+                        Num32BitValues: 10,
                     },
                 },
                 ShaderVisibility: D3D12_SHADER_VISIBILITY_PIXEL,
@@ -241,13 +307,21 @@ impl Pass {
     }
 }
 
+/// Whether the plane-drawing pass has a pipeline ready for `format` (`blend = false`),
+/// so the caller can safely bracket the world plane as a shader resource before drawing.
+pub(crate) fn ready(device: &ID3D12Device, format: DXGI_FORMAT) -> bool {
+    let Some(pass) = pass(device) else { return false };
+    pass.pipeline(device, format, false).is_some()
+}
+
 /// Records into `list`, a list of the layer's own, the draw of `plane`
 /// over all of `back`: `back` a render target of `size` and `format`,
 /// `plane` readable by pixel shaders and viewed as `viewed`; blended over
-/// what `back` holds (`blend`) or in place of it. The draw sets the list's
-/// descriptor heap, root signature, pipeline, target, viewport, scissor
-/// and topology and puts none of them back. False if nothing was drawn.
-pub(crate) fn record(
+/// what `back` holds (`blend`) or in place of it. When `grade` is `Some`,
+/// applies PengVIn's natural-light colour filter to the plane. The draw sets
+/// the list's descriptor heap, root signature, pipeline, target, viewport,
+/// scissor and topology and puts none of them back. False if nothing was drawn.
+pub(crate) fn record_with_grade(
     host: &crate::host::Host,
     list: &ID3D12GraphicsCommandList,
     back: &ID3D12Resource,
@@ -256,6 +330,7 @@ pub(crate) fn record(
     plane: &ID3D12Resource,
     viewed: DXGI_FORMAT,
     blend: bool,
+    grade: Option<crate::colour::Grade>,
 ) -> bool {
     let Some(pass) = pass(&host.device) else { return false };
     let Some(pipeline) = pass.pipeline(&host.device, format, blend) else { return false };
@@ -281,8 +356,25 @@ pub(crate) fn record(
         list.SetPipelineState(&pipeline);
         list.SetGraphicsRootDescriptorTable(0, gpu);
         let hdr = crate::hdr::hdr_active();
-        let flags: u32 = if hdr && blend { 2 } else if hdr { 1 } else { 0 };
-        let constants = [crate::hdr::paper_white().to_bits(), flags];
+        let mut flags: u32 = if hdr && blend { 2 } else if hdr { 1 } else { 0 };
+        let g = if let Some(g) = grade {
+            flags |= 4;
+            g.constants()
+        } else {
+            [1.0f32, 1.0, 1.0, 0.0, 1.0, 0.0, 1.0].map(f32::to_bits)
+        };
+        let constants = [
+            crate::hdr::paper_white().to_bits(),
+            flags,
+            g[0],
+            g[1],
+            g[2],
+            g[3],
+            g[4],
+            g[5],
+            g[6],
+            0u32,
+        ];
         list.SetGraphicsRoot32BitConstants(1, constants.len() as u32, constants.as_ptr().cast(), 0);
         list.OMSetRenderTargets(1, Some(&target), false, None);
         list.RSSetViewports(&[D3D12_VIEWPORT {
@@ -298,4 +390,31 @@ pub(crate) fn record(
         list.DrawInstanced(3, 1, 0, 0);
     }
     true
+}
+
+pub(crate) fn record(
+    host: &crate::host::Host,
+    list: &ID3D12GraphicsCommandList,
+    back: &ID3D12Resource,
+    size: [u32; 2],
+    format: DXGI_FORMAT,
+    plane: &ID3D12Resource,
+    viewed: DXGI_FORMAT,
+    blend: bool,
+) -> bool {
+    record_with_grade(host, list, back, size, format, plane, viewed, blend, None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plane_shaders_compile_cleanly() {
+        use windows::core::s;
+        let vs = crate::host::compile(SOURCE, s!("corner"), s!("vs_5_1"));
+        assert!(vs.is_ok(), "planes VS failed to compile: {:?}", vs.err());
+        let ps = crate::host::compile(SOURCE, s!("texel"), s!("ps_5_1"));
+        assert!(ps.is_ok(), "planes PS failed to compile: {:?}", ps.err());
+    }
 }

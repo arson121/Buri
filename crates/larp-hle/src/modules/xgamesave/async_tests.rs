@@ -286,3 +286,67 @@ fn immediate_completion_can_wait_for_another_submit_and_delete() {
     assert!(!container_dir(&fixture.0, "slot").exists());
     XTaskQueueCloseHandle(queue);
 }
+
+#[test]
+fn async_read_quota_and_delete_queue_behind_pending_save_without_blocking_caller() {
+    let fixture = legacy_tests::Fixture::new();
+    let provider = Provider {
+        root: fixture.0.clone(),
+    };
+    let slot = provider.container("slot");
+    let release = block_commits();
+
+    let mut save_block = block();
+    let upd = update(&slot, b"hello");
+    assert_eq!(submit_async(null(), upd, &mut save_block), S_OK);
+    close_update(null(), upd);
+
+    let mut read_block = block();
+    assert_eq!(read_async(null(), &slot, null(), 0, &mut read_block), S_OK);
+
+    let mut quota_block = block();
+    assert_eq!(quota_async(null(), &provider, &mut quota_block), S_OK);
+
+    let mut del_block = block();
+    assert_eq!(
+        delete_async(null(), &provider, c"slot".as_ptr(), &mut del_block),
+        S_OK
+    );
+
+    // None of the async calls should block or complete ahead of the held turn.
+    assert_eq!(XAsyncGetStatus(&mut save_block, false), E_PENDING);
+    assert_eq!(XAsyncGetStatus(&mut read_block, false), E_PENDING);
+    assert_eq!(XAsyncGetStatus(&mut quota_block, false), E_PENDING);
+    assert_eq!(XAsyncGetStatus(&mut del_block, false), E_PENDING);
+
+    release.send(()).unwrap();
+
+    assert_eq!(XAsyncGetStatus(&mut save_block, true), S_OK);
+    assert_eq!(submit_result(null(), &mut save_block), S_OK);
+
+    // Read observed the committed "hello" before delete ran.
+    assert_eq!(XAsyncGetStatus(&mut read_block, true), S_OK);
+    let mut size = 0;
+    assert_eq!(xasync::XAsyncGetResultSize(&mut read_block, &mut size), S_OK);
+    let mut buf = vec![0u8; size];
+    let mut count = 0;
+    assert_eq!(
+        read_result(null(), &mut read_block, buf.len(), buf.as_mut_ptr(), &mut count),
+        S_OK
+    );
+    assert_eq!(count, 1);
+    assert_eq!(&buf[BLOB..], b"value\0hello");
+
+    // Quota ran after submit and before delete, so it saw the 5-byte save.
+    assert_eq!(XAsyncGetStatus(&mut quota_block, true), S_OK);
+    let mut quota = 0i64;
+    assert_eq!(quota_result(null(), &mut quota_block, &mut quota), S_OK);
+    if disk_free(&fixture.0) >= QUOTA {
+        assert_eq!(quota as u64, QUOTA - 5);
+    }
+
+    // Delete ran last and removed the slot.
+    assert_eq!(XAsyncGetStatus(&mut del_block, true), S_OK);
+    assert_eq!(delete_result(null(), &mut del_block), S_OK);
+    assert!(!slot.dir.exists());
+}

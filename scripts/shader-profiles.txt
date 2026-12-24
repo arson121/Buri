@@ -53,3 +53,17 @@ b37565055f2f7d3b=LoopOnlyDescWide
 20b78ee12ecdb57d=LoopOnlyDescWide
 eb85ee57dc64978f=LoopOnlyDescWide
 64ea0f3428db6a24=LoopOnlyDescWide
+# Next tier un-replaced heavy shaders from 2026-12-24 live GTX 1660 SUPER LARP_CARD_TIMES profile (~4.0 ms/f combined).
+43e24028d4a1faef=LoopOnlyDescWide
+fd46520032208bed=LoopOnlyDescWide
+a9a0b814cd938ec0=LoopOnlyDescWide
+43fc2af1f70920f1=LoopOnlyDescWide
+818a9a0ec6a53abb=LoopOnlyDescWide
+4b3d2c8f7a15e7a1=LoopOnlyDescWide
+a0f0a3c97bd2074d=LoopOnlyDescWide
+a64f464c720ebaed=LoopOnlyDescWide
+47ec43235084505f=LoopOnlyDescWide
+577248728544d74b=LoopOnlyDescWide
+d3bf7d8dc468a3d7=LoopOnlyDescWide
+c5d4ff74b695d1f2=LoopOnlyDescWide
+89afedb5b7720e76=LoopOnlyDescWide

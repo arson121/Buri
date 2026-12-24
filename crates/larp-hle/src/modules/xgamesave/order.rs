@@ -43,6 +43,23 @@ impl Default for Order {
 
 pub(super) struct Turn<'a>(&'a Order);
 
+/// What a scheduled save operation reports when admission refuses it.
+pub(super) trait Outcome {
+    fn aborted() -> Self;
+}
+
+impl Outcome for HRESULT {
+    fn aborted() -> Self {
+        xasync::E_ABORT
+    }
+}
+
+impl Outcome for Result<Vec<u8>, HRESULT> {
+    fn aborted() -> Self {
+        Err(xasync::E_ABORT)
+    }
+}
+
 impl Order {
     fn lock(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
@@ -76,13 +93,14 @@ impl Order {
     /// E_PENDING, cancellation may run a callback that reads or deletes.
     /// It cannot acquire a ticket ahead of this save. Registration itself
     /// must only register the call, never run a completion.
-    pub(super) fn schedule<F>(
+    pub(super) fn schedule<F, R>(
         self: &Arc<Self>,
         register: impl FnOnce() -> Result<F, HRESULT>,
-        apply: impl FnOnce(Turn<'_>) -> HRESULT + Send + 'static,
+        apply: impl FnOnce(Turn<'_>) -> R + Send + 'static,
     ) -> HRESULT
     where
-        F: FnOnce(HRESULT) -> Option<Task> + Send + 'static,
+        F: FnOnce(R) -> Option<Task> + Send + 'static,
+        R: Outcome,
     {
         let mut state = self.lock();
         let publish = match register() {
@@ -97,7 +115,7 @@ impl Order {
             // No ticket was issued. The block is registered, so report
             // failure through the exact call, even if it was already canceled.
             drop(state);
-            if let Some(deliver) = publish(xasync::E_ABORT) {
+            if let Some(deliver) = publish(R::aborted()) {
                 deliver();
             }
             return S_OK;

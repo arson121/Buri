@@ -830,7 +830,23 @@ fn work(scheduler: &'static Scheduler, burst: bool, reader: usize) {
             current = priority;
         }
         stats::started(job.queued);
-        let result = execute(&job.request, job.into.as_ref());
+        const E_PANICKED: HRESULT = 0x8000_4005_u32 as i32;
+        let mut result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            execute(&job.request, job.into.as_ref())
+        }))
+        .unwrap_or_else(|panic| {
+            let what = panic
+                .downcast_ref::<&str>()
+                .copied()
+                .or_else(|| panic.downcast_ref::<String>().map(String::as_str))
+                .unwrap_or("(non-string panic)");
+            tracing::error!(
+                what,
+                len = job.request.destination_size,
+                "dstorage: request panicked while reading; failing with E_FAIL and keeping worker alive"
+            );
+            Err(E_PANICKED)
+        });
         // Only the shared-core starvation escape ends here. On larger hosts
         // both leading primaries keep their boost through staging and landing.
         if !allow_above_normal && adaptive && current > base && current > THREAD_PRIORITY_NORMAL
@@ -852,7 +868,21 @@ fn work(scheduler: &'static Scheduler, burst: bool, reader: usize) {
         // names a level whose copy is not queued. Its hold on the buffer's
         // memory goes with it.
         if let Some(into) = job.into.take() {
-            larp_gpu::mips::landed(into, result.is_ok());
+            if let Err(panic) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                larp_gpu::mips::landed(into, result.is_ok());
+            })) {
+                let what = panic
+                    .downcast_ref::<&str>()
+                    .copied()
+                    .or_else(|| panic.downcast_ref::<String>().map(String::as_str))
+                    .unwrap_or("(non-string panic)");
+                tracing::error!(
+                    what,
+                    len = job.request.destination_size,
+                    "dstorage: request panicked while landing mip; failing with E_FAIL and keeping worker alive"
+                );
+                result = Err(E_PANICKED);
+            }
         }
         stats::finished(&job.request, *result.as_ref().unwrap_or(&Served::Failed));
         // Release the file handle before taking the scheduler lock and before
