@@ -7,17 +7,10 @@
 //! 256 at noon), leaving the phone readable at night (`L ~ 10`) and ~1000x
 //! darker / pitch-black in daylight (`L = 256`).
 //!
-//! This module patches the three GFX10 stretches inside a cloned DXBC container
-//! of `909d7b7af414d9e0` to compute `max(1/L, L^2 / 65536)` (`s6 + s6 -
-//! 0x4780_0000`). Below `L = 40.3` (night and dim interiors: shops, TVs, ATMs),
-//! the curve stays 100% stock `1/L`; at indoor/mall `L = 64..128` it is
-//! 0.0625..0.25 (still calm, zero bloom blowout); and at noon outdoors (`L = 256`)
-//! it reaches `1.00` (+33% brighter than `0.75`), making the phone screen
-//! crisp and easy to read without blowing out indoor TVs or ATMs. Because the
-//! patching happens in `larp-gpu` on the single `(5cbcffe7dfa18da4, 909d7b7af414d9e0)`
-//! pipeline pair without touching `crates/larp-shader/`, all other `909d`
-//! draws stay 100% stock AND the on-disk shader cache stays 100% warm (zero
-//! rebuild).
+//! The cloned program computes max(1/L, L^2 / 65536). The shader emitter
+//! recognizes its exact patched code and blends this response with the original
+//! 1/L using the projected screen shape, size and ambient light. Keep the
+//! fingerprint and both instruction offsets in lower.rs in sync with PATCHES.
 
 use larp_shader::dxbc::{Container, FourCC};
 
@@ -376,6 +369,33 @@ mod tests {
         out.extend_from_slice(&(dxil.len() as u32).to_le_bytes());
         out.extend_from_slice(&dxil);
         out
+    }
+
+    #[test]
+    #[ignore = "requires the original phone pixel container and Windows DXIL validator"]
+    fn phone_pixel_variants_preserve_bindings() {
+        use larp_shader::emit::{translate, translate_quad_masked, validator::Validator};
+
+        let path = std::env::var_os("LARP_TEST_PHONE_CONTAINER").expect("set LARP_TEST_PHONE_CONTAINER");
+        let original = std::fs::read(path).unwrap();
+        let patched = patch_container(&original).expect("expected the phone pixel shader");
+        let parsed = Container::parse(&patched).unwrap();
+        let dxil = parsed.part(FourCC::DXIL).unwrap();
+        let programs = larp_shader::native::native_programs(dxil.data).unwrap();
+        assert_eq!(fnv1a64(&programs[0].code), 0x314b_fbf5_3635_fa26);
+
+        let mut validator = Validator::load(Validator::default_path().as_deref()).unwrap();
+        let mut variants = Vec::new();
+        for emit in [translate, translate_quad_masked] {
+            let mut stock = emit(&original).unwrap();
+            let mut screen = emit(&patched).unwrap();
+            let mut bytes = std::mem::take(&mut screen.dxil);
+            assert_ne!(bytes, std::mem::take(&mut stock.dxil));
+            assert_eq!(screen, stock);
+            validator.validate(&mut bytes).unwrap();
+            variants.push(bytes);
+        }
+        assert_ne!(variants[0], variants[1]);
     }
 
     #[test]
