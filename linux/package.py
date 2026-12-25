@@ -76,6 +76,11 @@ def payload(root: Path) -> dict[str, Path]:
     if SHADOW in names:
         checked(shaders / "nvidia-od", directory=True)
         names.append(f"nvidia-od/{SHADOW}")
+    no_rt = shaders / "no-rt"
+    if no_rt.exists():
+        checked(no_rt, directory=True)
+        names.extend(f"no-rt/{p.name}" for p in no_rt.iterdir()
+                     if p.name.endswith(".dxil") and SHADER.fullmatch(p.name))
     files = {name: checked(root / name) for name in REQUIRED}
     for name in sorted(names):
         files[f"shader-replace/{name}"] = checked(shaders / name)
