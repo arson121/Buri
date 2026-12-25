@@ -1,6 +1,19 @@
 // Traditional Chinese launcher translations.
 // Adapted from the Simplified Chinese catalog with OpenCC and Taiwan-specific wording.
 export default {
+  "Stable texture filtering": "穩定紋理過濾",
+  "Avoid extra sharpening on already sharp textures when upscaling. A manual mip bias takes priority.": "避免放大時重複銳化。手動設定的 Mip 偏移優先。",
+  "Adaptive VRAM cleanup": "自適應顯示記憶體清理",
+  "Release unused graphics memory earlier when VRAM usage reaches 88% of the budget.": "用量達到預算的 88% 時，提早釋放閒置的顯示記憶體。",
+  "Driver cache RAM trimming (NVIDIA)": "清理驅動程式快取佔用的記憶體（NVIDIA）",
+  "Use pressure mode to revisit the driver shader cache when physical RAM runs low. Off keeps automatic trimming.": "記憶體不足時重新檢查著色器快取。關閉後仍會自動清理。",
+  "Precise FSR frame pacing": "精確控制 FSR 畫格間隔",
+  "Use a shorter final wait to space FSR generated frames more evenly. May use more CPU time.": "縮短最後的等待時間，使 FSR 產生的畫格間隔更均勻。可能增加 CPU 負載。",
+  "Selective shader preload (NVIDIA)": "選擇性預載著色器（NVIDIA）",
+  "Only preload fade variants used in past sessions. This may speed up startup, but new effects may briefly stutter. Has no effect when compiling on demand.": "僅預載用過的淡入淡出變體。新效果可能短暫卡頓。隨需編譯時無效。",
+  "GitHub repo": "GitHub 儲存庫",
+  "Open the Buri repository on GitHub (github.com/kindurik/Buri)": "在 GitHub 上開啟 Buri 儲存庫 (github.com/kindurik/Buri)",
+  "DLSS sharpener": "DLSS 銳化",
   "Simple": "簡潔",
   "Settings menu key": "設定選單按鍵",
   "First-person key": "第一人稱按鍵",

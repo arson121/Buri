@@ -1,6 +1,19 @@
 // Traduction française du lanceur VODKA.
 // La clé est le texte anglais source ; utilisez les mêmes arguments numérotés ({0}, {1}…) dans la traduction.
 export default {
+  "Stable texture filtering": "Filtrage stable des textures",
+  "Avoid extra sharpening on already sharp textures when upscaling. A manual mip bias takes priority.": "Évite un double renforcement de la netteté lors de la mise à l’échelle. Le biais mip manuel est prioritaire.",
+  "Adaptive VRAM cleanup": "Nettoyage adaptatif de la VRAM",
+  "Release unused graphics memory earlier when VRAM usage reaches 88% of the budget.": "Libère plus tôt la mémoire graphique inutilisée dès 88 % du budget.",
+  "Driver cache RAM trimming (NVIDIA)": "Libérer la RAM du cache pilote (NVIDIA)",
+  "Use pressure mode to revisit the driver shader cache when physical RAM runs low. Off keeps automatic trimming.": "Réexamine le cache des shaders quand la RAM manque. Désactiver conserve le nettoyage automatique.",
+  "Precise FSR frame pacing": "Cadence FSR précise",
+  "Use a shorter final wait to space FSR generated frames more evenly. May use more CPU time.": "Raccourcit l’attente finale pour mieux espacer les images générées par FSR. Peut solliciter davantage le processeur.",
+  "Selective shader preload (NVIDIA)": "Préchargement sélectif des shaders (NVIDIA)",
+  "Only preload fade variants used in past sessions. This may speed up startup, but new effects may briefly stutter. Has no effect when compiling on demand.": "Précharge uniquement les variantes de fondu déjà utilisées. Les nouveaux effets peuvent provoquer de brèves saccades. Sans effet avec la compilation à la demande.",
+  "GitHub repo": "Dépôt GitHub",
+  "Open the Buri repository on GitHub (github.com/kindurik/Buri)": "Ouvrir le dépôt Buri sur GitHub (github.com/kindurik/Buri)",
+  "DLSS sharpener": "Netteté DLSS",
   "Simple": "Simple",
   "Settings menu key": "Touche des paramètres",
   "First-person key": "Touche de vue subjective",

@@ -1,5 +1,18 @@
 // English keys are also the fallback strings used by the launcher.
 export default {
+  "Stable texture filtering": "Стабильная фильтрация текстур",
+  "Avoid extra sharpening on already sharp textures when upscaling. A manual mip bias takes priority.": "Предотвращает двойное повышение резкости при масштабировании. Ручное смещение mip имеет приоритет.",
+  "Adaptive VRAM cleanup": "Адаптивная очистка видеопамяти",
+  "Release unused graphics memory earlier when VRAM usage reaches 88% of the budget.": "Раньше освобождает неиспользуемую видеопамять при достижении 88% лимита.",
+  "Driver cache RAM trimming (NVIDIA)": "Очистка кеша драйвера в ОЗУ (NVIDIA)",
+  "Use pressure mode to revisit the driver shader cache when physical RAM runs low. Off keeps automatic trimming.": "Повторно проверяет кеш шейдеров при нехватке ОЗУ. При отключении сохраняется автоматическая очистка.",
+  "Precise FSR frame pacing": "Точные интервалы кадров FSR",
+  "Use a shorter final wait to space FSR generated frames more evenly. May use more CPU time.": "Сокращает финальное ожидание для равномерного вывода кадров FSR. Может повысить нагрузку на процессор.",
+  "Selective shader preload (NVIDIA)": "Выборочная предзагрузка шейдеров (NVIDIA)",
+  "Only preload fade variants used in past sessions. This may speed up startup, but new effects may briefly stutter. Has no effect when compiling on demand.": "Загружает заранее только ранее использованные варианты переходов. Новые эффекты могут вызвать короткие задержки. Не влияет на компиляцию по запросу.",
+  "GitHub repo": "Репозиторий GitHub",
+  "Open the Buri repository on GitHub (github.com/kindurik/Buri)": "Открыть репозиторий Buri на GitHub (github.com/kindurik/Buri)",
+  "DLSS sharpener": "Резкость DLSS",
   "Simple": "Простая",
   "Settings menu key": "Клавиша меню настроек",
   "First-person key": "Клавиша вида от первого лица",

@@ -1,6 +1,19 @@
 // Full Korean (ko) launcher translations for VODKA.
 // English source text is the fallback and the lookup key. Keep numbered placeholders ({0}, {1}, ...) intact.
 export default {
+  "Stable texture filtering": "안정적인 텍스처 필터링",
+  "Avoid extra sharpening on already sharp textures when upscaling. A manual mip bias takes priority.": "업스케일링 시 선명도 중복 적용을 방지합니다. 수동 밉 바이어스가 우선합니다.",
+  "Adaptive VRAM cleanup": "적응형 VRAM 정리",
+  "Release unused graphics memory earlier when VRAM usage reaches 88% of the budget.": "메모리 예산의 88%에 도달하면 사용하지 않는 그래픽 메모리를 더 일찍 해제합니다.",
+  "Driver cache RAM trimming (NVIDIA)": "드라이버 캐시 RAM 정리(NVIDIA)",
+  "Use pressure mode to revisit the driver shader cache when physical RAM runs low. Off keeps automatic trimming.": "RAM이 부족하면 셰이더 캐시를 다시 확인합니다. 꺼도 자동 정리는 유지됩니다.",
+  "Precise FSR frame pacing": "정밀 FSR 프레임 페이싱",
+  "Use a shorter final wait to space FSR generated frames more evenly. May use more CPU time.": "마지막 대기 시간을 줄여 FSR 생성 프레임 간격을 균일하게 합니다. CPU 사용량이 증가할 수 있습니다.",
+  "Selective shader preload (NVIDIA)": "선택적 셰이더 미리 불러오기(NVIDIA)",
+  "Only preload fade variants used in past sessions. This may speed up startup, but new effects may briefly stutter. Has no effect when compiling on demand.": "이전에 사용한 페이드 변형만 미리 불러옵니다. 새 효과에서 잠시 끊길 수 있습니다. 필요 시 컴파일을 사용하면 적용되지 않습니다.",
+  "GitHub repo": "GitHub 저장소",
+  "Open the Buri repository on GitHub (github.com/kindurik/Buri)": "GitHub에서 Buri 저장소 열기 (github.com/kindurik/Buri)",
+  "DLSS sharpener": "DLSS 선명도",
   "Simple": "간단히",
   "Settings menu key": "설정 메뉴 키",
   "First-person key": "1인칭 시점 키",

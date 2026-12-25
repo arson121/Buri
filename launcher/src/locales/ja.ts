@@ -1,6 +1,19 @@
 // Full Japanese (ja) launcher translations for VODKA.
 // English source text is the fallback and the lookup key. Keep numbered placeholders ({0}, {1}, ...) intact.
 export default {
+  "Stable texture filtering": "安定したテクスチャフィルタリング",
+  "Avoid extra sharpening on already sharp textures when upscaling. A manual mip bias takes priority.": "拡大時のシャープ化の重複を防ぎます。手動のミップバイアスが優先されます。",
+  "Adaptive VRAM cleanup": "VRAM の自動整理",
+  "Release unused graphics memory earlier when VRAM usage reaches 88% of the budget.": "使用量が予算の 88% に達すると、未使用のビデオメモリを早めに解放します。",
+  "Driver cache RAM trimming (NVIDIA)": "ドライバーキャッシュの RAM 使用量を削減（NVIDIA）",
+  "Use pressure mode to revisit the driver shader cache when physical RAM runs low. Off keeps automatic trimming.": "RAM 不足時にシェーダーキャッシュを再確認します。オフでも自動整理は続きます。",
+  "Precise FSR frame pacing": "高精度 FSR フレームペーシング",
+  "Use a shorter final wait to space FSR generated frames more evenly. May use more CPU time.": "最終待機時間を短縮して FSR 生成フレームの間隔を均等にします。CPU 負荷が増す場合があります。",
+  "Selective shader preload (NVIDIA)": "シェーダーの選択的な事前読み込み（NVIDIA）",
+  "Only preload fade variants used in past sessions. This may speed up startup, but new effects may briefly stutter. Has no effect when compiling on demand.": "使用済みのフェード用バリアントだけを事前に読み込みます。新しい効果で一瞬カクつく場合があります。オンデマンドコンパイル時は無効です。",
+  "GitHub repo": "GitHub リポジトリ",
+  "Open the Buri repository on GitHub (github.com/kindurik/Buri)": "GitHub で Buri のリポジトリを開く (github.com/kindurik/Buri)",
+  "DLSS sharpener": "DLSS シャープ化",
   "Simple": "シンプル",
   "Settings menu key": "設定メニューのキー",
   "First-person key": "一人称視点のキー",

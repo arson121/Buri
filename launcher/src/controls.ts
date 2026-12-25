@@ -288,7 +288,7 @@ export const launchFields: LaunchFieldMeta[] = [
   {
     key: 'nvExactQuads',
     label: 'Selective shader preload (NVIDIA)',
-    description: 'Preload only previously used fade variants. New effects may briefly stutter.',
+    description: 'Only preload fade variants used in past sessions. This may speed up startup, but new effects may briefly stutter. Has no effect when compiling on demand.',
     control: 'toggle',
   },
   {
