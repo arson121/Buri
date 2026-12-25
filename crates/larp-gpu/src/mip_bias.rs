@@ -73,6 +73,9 @@ pub(crate) fn parse(value: &str) -> Mode {
 
 /// The mode configured by `LARP_MIP_BIAS` at startup.
 fn mode() -> Mode {
+    if stable() {
+        return Mode::AutoSoft;
+    }
     static MODE: OnceLock<Mode> = OnceLock::new();
     *MODE.get_or_init(|| std::env::var(SWITCH).map_or(Mode::Off, |v| parse(&v)))
 }
@@ -83,6 +86,29 @@ fn mode() -> Mode {
 pub(crate) fn set_scale(ratio: Option<f32>) {
     let bits = ratio.filter(|r| r.is_finite() && *r > 0.0).map_or(0, f32::to_bits);
     RENDER_RATIO.store(bits, Relaxed);
+}
+
+// Tequila v0.6.0 stable sampler policy (GPL-3.0-or-later).
+pub(crate) fn stable() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("LARP_STABLE_TEXTURES").is_some_and(|v| v == "1")
+        && !matches!(std::env::var(SWITCH).ok().map(|v| parse(&v)), Some(Mode::Offset(_))))
+}
+
+fn stable_offset(own: f32, ratio: Option<f32>) -> f32 {
+    if own.is_finite() && own >= 0.0 {
+        offset(Mode::AutoSoft, ratio.filter(|&r| r < 1.0))
+    } else {
+        0.0
+    }
+}
+
+#[test]
+fn stable_no_double_sharpening() {
+    assert_eq!(stable_offset(-1.5, Some(0.5)), 0.0);
+    assert_eq!(stable_offset(0.0, Some(0.5)), -1.0);
+    assert_eq!(stable_offset(0.0, None), 0.0);
+    assert_eq!(stable_offset(0.0, Some(1.25)), 0.0);
 }
 
 fn render_ratio() -> Option<f32> {
@@ -220,7 +246,8 @@ pub(crate) fn adjust(desc: D3D12_SAMPLER_DESC) -> D3D12_SAMPLER_DESC {
         return desc;
     }
     let ratio = render_ratio();
-    let (out, verdict) = apply(desc, offset(mode, ratio));
+    let delta = if stable() { stable_offset(desc.MipLODBias, ratio) } else { offset(mode, ratio) };
+    let (out, verdict) = apply(desc, delta);
     if SUMMARISED.load(Relaxed) {
         return out;
     }
@@ -230,8 +257,8 @@ pub(crate) fn adjust(desc: D3D12_SAMPLER_DESC) -> D3D12_SAMPLER_DESC {
         stats.announced = true;
         tracing::info!(
             "LARP_MIP_BIAS: {}; offset now {:+.3} (render/display {})",
-            describe(mode),
-            offset(mode, ratio),
+            if stable() { "stable".to_owned() } else { describe(mode) },
+            delta,
             ratio.map_or("n/a, upscaler off".to_string(), |r| format!("{r:.3}"))
         );
     }

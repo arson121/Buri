@@ -1637,9 +1637,16 @@ fn until_made(p: &Pending, left: Duration) {
     }
 }
 
+fn quad_digest(key: &str) -> blake3::Hash {
+    let mut hash = blake3::Hasher::new();
+    hash.update(key.as_bytes());
+    hash.update(b" quad mask");
+    hash.finalize()
+}
+
 /// The key of the quad mask variant of the pipeline with `key`.
 fn quad_key(key: &str) -> String {
-    blake3::hash(format!("{key} quad mask").as_bytes()).to_hex()[..32].to_owned()
+    quad_digest(key).to_hex()[..32].to_owned()
 }
 
 /// Title pipelines by key: the title's creation of one the list named
@@ -1867,11 +1874,28 @@ fn listed_quad_key<'a>(recorded: &[(&str, String)], p: &'a Pending) -> Cow<'a, s
     }
 }
 
+fn has_quad_history(key: &str, drawn: &HashSet<String>, quads: &HashSet<String>) -> bool {
+    quads.contains(key) || (!drawn.is_empty() && drawn.contains(&quad_digest(key).to_hex()[..32]))
+}
+
 /// A quad draw also uses the base pipeline. Older histories may contain
 /// just the base in quad-pipelines.txt or just the variant's drawn key.
 fn drawn_history(key: &str, drawn: &HashSet<String>, quads: &HashSet<String>) -> (bool, bool) {
-    let variant = quads.contains(key) || drawn.contains(&quad_key(key));
+    let variant = has_quad_history(key, drawn, quads);
     (variant || drawn.contains(key), variant)
+}
+
+/// Limit speculative mask creation independently of the NVIDIA retention cap.
+/// Leave explicit full/off policies, lazy replay and prediction unchanged.
+fn lean_quad_replay(enabled: bool, mode: PreloadNoDepthMode, lazy: bool, predict: bool) -> bool {
+    enabled && !lazy && !predict && matches!(mode, PreloadNoDepthMode::Auto | PreloadNoDepthMode::Drawn)
+}
+
+/// A shared container may resolve under a different stage name. Check both
+/// identities, including histories with only a masked draw key.
+fn recorded_quad(recorded: &str, resolved: &str, drawn: &HashSet<String>, quads: &HashSet<String>) -> bool {
+    has_quad_history(recorded, drawn, quads)
+        || (recorded != resolved && has_quad_history(resolved, drawn, quads))
 }
 
 /// Select by recorded stage names and original state before resolving any
@@ -1961,6 +1985,9 @@ fn listed(lazy: bool, replay_drawn: bool, plan: Predictions) {
         };
         let selected = list.len();
         let stored_shaders = containers.len();
+        let lean_quads = std::env::var_os("LARP_NV_EXACT_QUADS").is_some_and(|v| v == "1")
+            && lean_quad_replay(larp_shader::emit::host_nvidia(), preload_no_depth_mode(), lazy, predict);
+        let expand_targets = !lazy && !lean_quads && !with_variant.is_empty();
         let mut target_sets = HashSet::new();
         let [mut queued, mut variants, mut without_shader, mut drawn_marked] = [0u64; 4];
         let resolved = list.into_iter().filter_map(|listed| {
@@ -1971,7 +1998,7 @@ fn listed(lazy: bool, replay_drawn: bool, plan: Predictions) {
                 .collect();
             let Some(shaders) = shaders else {
                 // Even an unavailable shader can identify targets for other records.
-                if !lazy && !with_variant.is_empty()
+                if expand_targets
                     && with_variant.contains(&listed.key())
                     && let Some(g) = listed.graphics()
                 {
@@ -1987,13 +2014,15 @@ fn listed(lazy: bool, replay_drawn: bool, plan: Predictions) {
                 without_shader += 1;
                 return None;
             }
-            if !lazy && !with_variant.is_empty()
+            if expand_targets
                 && let Some(g) = &p.graphics
                 && with_variant.contains(listed_quad_key(&listed.shaders, &p).as_ref())
             {
                 target_sets.insert(g.target_set());
             }
-            Some(shared(p))
+            let masked = lean_quads && p.graphics.is_some()
+                && recorded_quad(listed_quad_key(&listed.shaders, &p).as_ref(), p.key(), drawn_keys, with_variant);
+            Some((shared(p), masked))
         });
         let mut related_preloads = 0;
         let mut enqueue = |p: Arc<Pending>, variant: bool| {
@@ -2014,7 +2043,7 @@ fn listed(lazy: bool, replay_drawn: bool, plan: Predictions) {
             queued += 1;
             if variant {
                 let q = shared(Pending::quad_of(&p));
-                if lazy || drawn_keys.contains(q.key()) {
+                if lazy || lean_quads || drawn_keys.contains(q.key()) {
                     q.mark_preload_drawn();
                     drawn_marked += 1;
                 }
@@ -2023,17 +2052,19 @@ fn listed(lazy: bool, replay_drawn: bool, plan: Predictions) {
             }
         };
         if lazy {
-            for p in resolved {
+            for (p, _) in resolved {
                 let (_, variant) = drawn_history(p.key(), drawn_keys, with_variant);
                 enqueue(p, variant);
             }
-        } else if with_variant.is_empty() {
-            resolved.for_each(|p| enqueue(p, false));
+        } else if !expand_targets {
+            // Exact history needs no second pass. Unseen masks can still be
+            // requested by quad_pipeline when first used.
+            resolved.for_each(|(p, masked)| enqueue(p, masked));
         } else {
             // A late record can select an earlier pipeline. Consume the list
             // into shared handles, releasing its shader names as we go, then
             // queue bases and variants in the original order.
-            let pending: Vec<_> = resolved.collect();
+            let pending: Vec<_> = resolved.map(|(p, _)| p).collect();
             for p in pending {
                 let variant = !target_sets.is_empty()
                     && p.graphics.as_ref().is_some_and(|g| target_sets.contains(&g.target_set()));
@@ -2047,6 +2078,7 @@ fn listed(lazy: bool, replay_drawn: bool, plan: Predictions) {
             selected,
             stored_shaders,
             queued,
+            lean_quads,
             quad_mask_variants = variants,
             drawn_preloads = drawn_marked,
             their_target_sets = target_sets.len(),
@@ -4434,6 +4466,32 @@ mod tests {
         assert_eq!(live.preload_tier(), TIER_DRAWN);
         let variant = shared(Pending::quad_of(&prior));
         assert!(Arc::ptr_eq(&variant, &shared(Pending::quad_of(&live))));
+    }
+
+    #[test]
+    fn lean_quad_replay_respects_other_startup_policies() {
+        use PreloadNoDepthMode::*;
+        assert!(lean_quad_replay(true, Drawn, false, false));
+        assert!(!lean_quad_replay(false, Drawn, false, false));
+        assert!(!lean_quad_replay(true, Drawn, true, false));
+        assert!(!lean_quad_replay(true, Drawn, false, true));
+        assert!(lean_quad_replay(true, Auto, false, false));
+        for mode in [All, Force, Off] {
+            assert!(!lean_quad_replay(true, mode, false, false));
+        }
+    }
+
+    #[test]
+    fn lean_quad_history_excludes_base_only_and_unseen_siblings() {
+        assert_eq!(quad_key("masked"), &blake3::hash(b"masked quad mask").to_hex()[..32]);
+        let drawn = HashSet::from(["base".to_owned(), quad_key("masked")]);
+        let quads = HashSet::from(["legacy".to_owned()]);
+        assert!(!recorded_quad("base", "base", &drawn, &quads));
+        assert!(!recorded_quad("sibling", "sibling", &drawn, &quads));
+        assert!(recorded_quad("legacy", "other", &drawn, &quads));
+        assert!(recorded_quad("other", "masked", &drawn, &quads));
+        assert!(recorded_quad("masked", "masked", &drawn, &HashSet::new()));
+        assert!(!recorded_quad("a", "a", &HashSet::new(), &HashSet::new()));
     }
 
     #[test]

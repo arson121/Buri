@@ -184,6 +184,11 @@ fn configured_play_and_balanced_have_distinct_environment_contracts() {
         mip_bias: Some(-0.5),
         subrender_workers: 5,
         lazy_pipelines: true,
+        nv_exact_quads: true,
+        stable_textures: true,
+        adaptive_vram: true,
+        driver_cache_pressure: true,
+        fsr_precise_pacing: true,
         prepare_mode: "balanced".into(),
         hide_pipeline_banner: true,
         game_language: "pt-BR".into(),
@@ -275,6 +280,11 @@ fn configured_play_and_balanced_have_distinct_environment_contracts() {
         ("LARP_HIDE_PIPELINE_BANNER", "1"),
         ("LARP_KEPT_MIPS_MB", "512"),
         ("LARP_LAZY_PIPELINES", "1"),
+        ("LARP_NV_EXACT_QUADS", "1"),
+        ("LARP_STABLE_TEXTURES", "1"),
+        ("LARP_ADAPTIVE_VRAM", "1"),
+        ("LARP_DRIVER_CACHE_TRIM", "pressure"),
+        ("LARP_FSR_PRECISE_PACING", "1"),
         ("LARP_MNK_BINDINGS", "@/custom.ini"),
         ("LARP_NO_TEARING", "1"),
         ("LARP_OVERLAY_THEME", "ember;accent=#abcdef"),
@@ -532,7 +542,8 @@ fn explicit_profile_and_play_probe_have_different_guards_and_environments() {
 const MANAGED: &str = "
     LOG GAME_DIR CACHE_DIR SHADER_REPLACE DATA_DIR DLSS_PATH FSR_PATH XESS_PATH
     STREAMLINE_DIR MNK_BINDINGS OVERLAY_THEME XESS_FG MFG_UNLOCKER DLSS_PRESET
-    DLSS_INT8 DLSS_INT8_DIR DLSS_INT8_FG OWNED RT SUBRENDER_WORKERS LAZY_PIPELINES PERF_OVERLAY
+    DLSS_INT8 DLSS_INT8_DIR DLSS_INT8_FG OWNED RT SUBRENDER_WORKERS LAZY_PIPELINES NV_EXACT_QUADS PERF_OVERLAY
+    STABLE_TEXTURES ADAPTIVE_VRAM FSR_PRECISE_PACING
     HIDE_PIPELINE_BANNER GAME_LANGUAGE ULTRAWIDE MODS_DIR NO_LETTERBOX NO_TEARING VSYNC ASYNC_COMPUTE
     WEATHER_FIX RAIN_FIX DS_TRIGGERS DS_HAPTICS DS_TRIGGER_STRENGTH DS_LIGHTBAR
     SECONDARY_MIP_BIAS ANISO_16 FULL_REFLECTIONS

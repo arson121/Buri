@@ -1067,7 +1067,19 @@ pub unsafe fn applying(block: *mut u8) {
         } else {
             was
         };
-        match o.written() {
+        // Tequila v0.6.0: leave explicit player choices alone. Remember
+        // the original bias so switching back to native restores it.
+        let mut written = o.written();
+        if o.def.key == "manual_mip_bias" && written.is_none() {
+            let original = o.title.filter(|&v| !first && was == 0.0 && v < 0.0).unwrap_or(was);
+            if original < 0.0 && larp_gpu::dlss::stable_texture_filtering() {
+                o.title = Some(original);
+                written = Some(0.0);
+            } else if original != was && larp_gpu::dlss::stable_filter_requested() {
+                written = Some(original);
+            }
+        }
+        match written {
             None => {
                 if first
                     || o.title.is_none()

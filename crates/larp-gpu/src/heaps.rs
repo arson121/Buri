@@ -765,9 +765,14 @@ fn trim_card_spare(growth: Growth, empty: bool, empty_since: Option<u64>, now: u
 /// Releases cold, fully empty DEFAULT heaps under local memory pressure.
 /// The pool lock covers the age check and removal, so a racing allocation
 /// either gets the heap and clears its age or searches for another one.
-pub(crate) fn trim_idle_card_spare() {
+pub(crate) fn trim_idle_card_spare(hot: bool) {
     let Some(f) = crate::cardmem::figures() else { return };
-    let Some(idle_ms) = card_spare_idle_ms(f, crate::cardmem::tight_budget()) else { return };
+    let idle_ms = if hot {
+        OVER_BUDGET_IDLE_MS
+    } else {
+        let Some(ms) = card_spare_idle_ms(f, crate::cardmem::tight_budget()) else { return };
+        ms
+    };
     let now = crate::host::now_ms();
     let released = CARD_KINDS.map(|kind| {
         let mut pool = pool(kind);
@@ -777,7 +782,7 @@ pub(crate) fn trim_idle_card_spare() {
             .and_then(Option::take);
         (kind, spare)
     });
-    // This sweep only runs at or above target. Reclaim before returning,
+    // This sweep runs under pressure. Reclaim before returning,
     // even if the next memory sample would allow deferral again.
     for (kind, spare) in released {
         release(kind, spare);

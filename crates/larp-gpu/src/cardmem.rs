@@ -310,6 +310,37 @@ pub(crate) fn effective_budget(system: u64) -> u64 {
     if asked == 0 { system } else { system.min(asked) }
 }
 
+// Tequila's critical VRAM tier, sampled on Buri's existing maintenance
+// sweep. Keep a gap between entering and exiting to avoid pool churn.
+fn trim_pressure(was_hot: bool, budget: u64, used: u64) -> bool {
+    let percent = if was_hot { 80 } else { 88 };
+    budget != 0 && u128::from(used) * 100 >= u128::from(budget) * percent
+}
+
+pub(crate) fn adaptive_cleanup() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    static HOT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if !*ENABLED.get_or_init(|| std::env::var_os("LARP_ADAPTIVE_VRAM").is_some_and(|v| v == "1")) {
+        return false;
+    }
+    let was = HOT.load(std::sync::atomic::Ordering::Relaxed);
+    let hot = figures().is_some_and(|f| trim_pressure(was, f.budget, f.used));
+    if hot != was {
+        HOT.store(hot, std::sync::atomic::Ordering::Relaxed);
+        tracing::info!(hot, "card memory: adaptive empty pool cleanup");
+    }
+    hot
+}
+
+#[test]
+fn adaptive_vram_hysteresis() {
+    assert!(!trim_pressure(false, 100, 87));
+    assert!(trim_pressure(false, 100, 88));
+    assert!(trim_pressure(true, 100, 80));
+    assert!(!trim_pressure(true, 100, 79));
+    assert!(!trim_pressure(true, 0, 100));
+}
+
 /// Sample after a large allocation without resetting this frame's placement accounting.
 pub(crate) fn fresh_figures() -> Option<Figures> {
     fresh_snapshot().map(|s| s.local)

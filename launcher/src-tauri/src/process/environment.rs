@@ -88,6 +88,10 @@ pub(super) const MANAGED_LARP_ENV_KEYS: &[&str] = &[
     "LARP_RT",
     "LARP_SUBRENDER_WORKERS",
     "LARP_LAZY_PIPELINES",
+    "LARP_NV_EXACT_QUADS",
+    "LARP_STABLE_TEXTURES",
+    "LARP_ADAPTIVE_VRAM",
+    "LARP_FSR_PRECISE_PACING",
     "LARP_HIDE_PIPELINE_BANNER",
     "LARP_GAME_LANGUAGE",
     "LARP_ULTRAWIDE",
@@ -515,6 +519,21 @@ fn build_for_adapter(
         child.env("LARP_SUBRENDER_WORKERS", launch.subrender_workers.to_string());
     }
     child.env("LARP_LAZY_PIPELINES", if launch.lazy_pipelines { "1" } else { "0" });
+    if launch.nv_exact_quads {
+        child.env("LARP_NV_EXACT_QUADS", "1");
+    }
+    if launch.stable_textures {
+        child.env("LARP_STABLE_TEXTURES", "1");
+    }
+    if launch.adaptive_vram {
+        child.env("LARP_ADAPTIVE_VRAM", "1");
+    }
+    if launch.driver_cache_pressure {
+        child.env("LARP_DRIVER_CACHE_TRIM", "pressure");
+    }
+    if launch.fsr_precise_pacing {
+        child.env("LARP_FSR_PRECISE_PACING", "1");
+    }
     if launch.hide_pipeline_banner {
         child.env("LARP_HIDE_PIPELINE_BANNER", "1");
     }

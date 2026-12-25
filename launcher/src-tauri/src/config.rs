@@ -94,6 +94,11 @@ pub struct LaunchOptions {
     /// Zero lets the runtime choose based on the available CPU threads.
     pub subrender_workers: u8,
     pub lazy_pipelines: bool,
+    pub nv_exact_quads: bool,
+    pub stable_textures: bool,
+    pub adaptive_vram: bool,
+    pub driver_cache_pressure: bool,
+    pub fsr_precise_pacing: bool,
     pub prepare_mode: String,
     // Older profiles encode Full here. Only settings.ini controls the active mode.
     #[serde(rename = "perfOverlay", skip_serializing_if = "Option::is_none")]
@@ -185,6 +190,11 @@ impl Default for LaunchOptions {
             mip_bias: None,
             subrender_workers: 0,
             lazy_pipelines: false,
+            nv_exact_quads: false,
+            stable_textures: false,
+            adaptive_vram: false,
+            driver_cache_pressure: false,
+            fsr_precise_pacing: false,
             prepare_mode: "full".into(),
             legacy_perf_overlay: None,
             hide_pipeline_banner: false,
@@ -1055,6 +1065,16 @@ mod tests {
     #[test]
     fn old_configs_keep_full_preparation_and_modes_round_trip() {
         let mut config: Config = serde_json::from_str(r#"{"launch": {"lazyPipelines": true}}"#).unwrap();
+        assert!(!config.launch.nv_exact_quads);
+        assert!(!config.launch.stable_textures);
+        assert!(!config.launch.adaptive_vram);
+        assert!(!config.launch.driver_cache_pressure);
+        assert!(!config.launch.fsr_precise_pacing);
+        config.launch.nv_exact_quads = true;
+        config.launch.stable_textures = true;
+        config.launch.adaptive_vram = true;
+        config.launch.driver_cache_pressure = true;
+        config.launch.fsr_precise_pacing = true;
         assert_eq!(config.launch.prepare_mode, "full");
         for mode in ["fast", "balanced", "full"] {
             config.launch.prepare_mode = mode.into();
@@ -1064,6 +1084,11 @@ mod tests {
             let restored = serde_json::from_value::<Config>(saved).unwrap();
             assert_eq!(restored.launch.prepare_mode, mode);
             assert!(restored.launch.lazy_pipelines);
+            assert!(restored.launch.nv_exact_quads);
+            assert!(restored.launch.stable_textures);
+            assert!(restored.launch.adaptive_vram);
+            assert!(restored.launch.driver_cache_pressure);
+            assert!(restored.launch.fsr_precise_pacing);
         }
         config.launch.prepare_mode = "unsupported".into();
         assert!(config.validate().is_err());

@@ -342,6 +342,26 @@ export const settingCopy: Record<string, SettingCopy> = {
     label: 'Compile shaders on demand',
     description: 'Starts faster, but each new area stutters the first time you see it.',
   },
+  stableTextures: {
+    label: 'Stable texture filtering',
+    description: 'Avoid extra sharpening on already sharp textures when upscaling. A manual mip bias takes priority.',
+  },
+  adaptiveVram: {
+    label: 'Adaptive VRAM cleanup',
+    description: 'Release unused graphics memory earlier when VRAM usage reaches 88% of the budget.',
+  },
+  driverCachePressure: {
+    label: 'Driver cache RAM trimming (NVIDIA)',
+    description: 'Use pressure mode to revisit the driver shader cache when physical RAM runs low. Off keeps automatic trimming.',
+  },
+  fsrPrecisePacing: {
+    label: 'Precise FSR frame pacing',
+    description: 'Use a shorter final wait to space FSR generated frames more evenly. May use more CPU time.',
+  },
+  nvExactQuads: {
+    label: 'Selective shader preload (NVIDIA)',
+    description: 'Only preload fade variants used in past sessions. This may speed up startup, but new effects may briefly stutter. Has no effect when compiling on demand.',
+  },
   gpuCrashDiagnostics: {
     label: 'GPU crash diagnostics',
     description: 'Records extra detail for crash reports. Slightly lowers the frame rate.',

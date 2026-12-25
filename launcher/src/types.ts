@@ -50,6 +50,11 @@ export interface LaunchOptions {
   mipBias: number | null
   subrenderWorkers: number
   lazyPipelines: boolean
+  nvExactQuads: boolean
+  stableTextures: boolean
+  adaptiveVram: boolean
+  driverCachePressure: boolean
+  fsrPrecisePacing: boolean
   prepareMode: 'full' | 'balanced' | 'fast'
   hidePipelineBanner: boolean
   autoMinimize: boolean

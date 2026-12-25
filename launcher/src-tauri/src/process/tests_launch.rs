@@ -843,6 +843,7 @@ const OPTIONAL_OVERRIDES: &[&str] = &[
     "LARP_D3D12_DRED",
     "LARP_DUALSENSE",
     "LARP_DS_SDL",
+    "LARP_DRIVER_CACHE_TRIM",
     "LARP_MIP_BIAS",
 ];
 

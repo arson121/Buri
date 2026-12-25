@@ -2394,8 +2394,23 @@ pub(crate) fn before_resize() {
     p.wait();
 }
 
+// In the last 2 ms avoid rounding the full timeout up to a Windows
+// scheduler tick. Never hold PRESENTING while sleeping or spinning.
+fn precise_wait(deadline: Instant) {
+    let tail = Duration::from_micros(200);
+    let sleep = deadline.saturating_duration_since(Instant::now()).saturating_sub(tail);
+    if !sleep.is_zero() {
+        std::thread::sleep(sleep);
+    }
+    let stop = deadline.min(Instant::now() + tail);
+    while Instant::now() < stop {
+        std::hint::spin_loop();
+    }
+}
+
 /// The thread that shows the pictures that wait, each at its time.
 fn pacer() {
+    let precise = std::env::var_os("LARP_FSR_PRECISE_PACING").is_some_and(|v| v == "1");
     crate::host::frame_thread();
     let Some(host) = crate::host::host() else { return };
     let mut presenting = held(&PRESENTING);
@@ -2406,7 +2421,17 @@ fn pacer() {
             Some(at) => {
                 let now = Instant::now();
                 if at > now {
-                    WAITING.wait_timeout(presenting, at - now).unwrap_or_else(|e| e.into_inner()).0
+                    let remaining = at - now;
+                    let tail = Duration::from_millis(2);
+                    if precise && remaining <= tail {
+                        drop(presenting);
+                        precise_wait(at);
+                        // Re-read the queue in case of a resize or catch-up.
+                        held(&PRESENTING)
+                    } else {
+                        let timeout = if precise { remaining - tail } else { remaining };
+                        WAITING.wait_timeout(presenting, timeout).unwrap_or_else(|e| e.into_inner()).0
+                    }
                 } else {
                     if let Some(p) = presenting.as_mut()
                         && let Some((_, shown)) = p.waiting.pop_front()

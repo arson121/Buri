@@ -1042,8 +1042,10 @@ fn sweep() {
     crate::shadow::let_go_idle();
     crate::poolheap::trim_layouts();
     crate::allocators::trim_idle();
-    crate::heaps::trim_idle_card_spare();
-    let keep_card_pool = if crate::cardmem::six_gib_budget() && crate::cardmem::pressure_level() >= 3 { 0 } else { 2 };
+    let hot = crate::cardmem::adaptive_cleanup();
+    crate::heaps::trim_idle_card_spare(hot);
+    let tight = crate::cardmem::six_gib_budget() && crate::cardmem::pressure_level() >= 3;
+    let keep_card_pool = if hot || tight { 0 } else { 2 };
     crate::card_pool::trim(keep_card_pool);
     crate::copyslab::warm();
     let finished = finished();

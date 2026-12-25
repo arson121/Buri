@@ -132,6 +132,15 @@ fn asked_upscaler() -> u32 {
     resolve_upscaler(ASKED_UPSCALER.load(Relaxed), ready)
 }
 
+pub fn stable_filter_requested() -> bool {
+    crate::mip_bias::stable()
+}
+
+/// Skip the console's automatic sharpening only with an external upscaler.
+pub fn stable_texture_filtering() -> bool {
+    crate::mip_bias::stable() && asked_upscaler() != OWN
+}
+
 /// The backend Auto would use with the runtimes already prepared for this run.
 pub fn default_upscaler() -> u32 {
     resolve_upscaler(DEFAULT, ready)
